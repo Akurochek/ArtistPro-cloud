@@ -383,7 +383,7 @@ export class Timeline {
   revealPlayhead() {
     const el = this.scrollEl;
     if (!el.clientWidth) return;
-    const x = this.layerManager.playhead * this.pxPerTick;
+    const x = this.innerEl.offsetLeft + this.layerManager.playhead * this.pxPerTick;
     if (x >= el.scrollLeft && x + this.pxPerTick <= el.scrollLeft + el.clientWidth) return;
     el.scrollLeft = Math.max(0, x - el.clientWidth / 3);
     this._updateScrollbar();

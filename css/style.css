@@ -2075,3 +2075,20 @@ svg.icon {
 .primary-btn {
   border-radius: 10px;
 }
+
+/* a little room before tick 0, so the start's pin there shows whole and is
+   easy to grab (every tick is measured from this strip's own left edge) */
+.tracks-inner {
+  margin-left: 12px;
+}
+
+/* the start and end markers over the frames and everything else in the strip */
+#timelineBar .tl-start-line,
+#timelineBar .tl-end-line {
+  z-index: 3;
+}
+
+#timelineBar .tl-start-knob,
+#timelineBar .tl-end-knob {
+  z-index: 5;
+}
