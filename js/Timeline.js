@@ -54,6 +54,8 @@ export class Timeline {
     // dragged to another tick
     this.onKeySelect = callbacks.onKeySelect ?? (() => {});
     this.onKeyMove = callbacks.onKeyMove ?? (() => {});
+    // the track's label tapped: the layers panel, to pick another layer
+    this.onLayerMenu = callbacks.onLayerMenu ?? (() => {});
 
     this.scrollEl = els.scrollEl;
     // the labels scroll up/down together with the tracks (only a couple of
@@ -154,12 +156,19 @@ export class Timeline {
 
     const activeLayer = this.layerManager.activeLayer;
 
-    // the top layer first — the same order as the layers panel
-    for (const layer of [...this.layerManager.layers].reverse()) {
+    // one track: the selected layer's frames (another layer: picked in the
+    // layers panel — its label opens it). The others keep no cells here
+    for (const layer of this.layerManager.layers) {
+      layer._tlCells = [];
+      layer._tlRow = null;
+      layer._tlKeys = [];
+    }
+    for (const layer of activeLayer ? [activeLayer] : []) {
       layer._tlCells = [];
 
       const label = document.createElement('div');
-      label.className = 'track-label' + (layer === activeLayer ? ' active' : '') + (layer.visible ? '' : ' hidden-layer');
+      label.className = 'track-label active track-label-menu' + (layer.visible ? '' : ' hidden-layer');
+      label.title = 'Слои — выбрать другой слой';
       const name = document.createElement('span');
       name.className = 'track-label-name';
       name.textContent = layer.name;
@@ -176,11 +185,7 @@ export class Timeline {
       });
       label.appendChild(name);
       label.appendChild(eye);
-      label.addEventListener('click', () => {
-        this.layerManager.setActive(layer.id);
-        this.onActivateLayer();
-        this.render();
-      });
+      label.addEventListener('click', () => this.onLayerMenu());
       this.labelListEl.appendChild(label);
 
       const row = document.createElement('div');

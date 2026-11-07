@@ -264,12 +264,6 @@ html, body {
   display: none;
 }
 
-/* no tracks: just the brush size and the buttons */
-#timelineBar.no-tracks .tracks-container,
-#timelineBar.no-tracks .track-scrollbar {
-  display: none;
-}
-
 .timeline-controls {
   flex: 0 0 auto;
   display: flex;
@@ -313,11 +307,10 @@ html, body {
   border-right: 1px solid #2a2a2a;
 }
 
-/* --tracks tracks show (3, 1 or none — the button on the right); more
-   scroll (in step with the tracks themselves) */
+/* one track shows: the selected layer's */
 .track-label-list {
   flex: 0 1 auto;
-  max-height: calc(var(--tracks, 3) * 53px);
+  max-height: 53px;
   overflow-y: auto;
   overscroll-behavior: contain;
   touch-action: none;
@@ -386,8 +379,8 @@ html, body {
 
 .track-scroll {
   flex: 1 1 auto;
-  /* the ruler + --tracks tracks; more layers scroll */
-  max-height: calc(21px + var(--tracks, 3) * 53px);
+  /* the ruler + the one track */
+  max-height: calc(21px + 53px);
   /* scrolled by Timeline's own swipe handling (and the scrollbar below),
      not the browser's — see Timeline._wireSwipe */
   overflow-x: hidden;
@@ -1252,24 +1245,6 @@ svg.icon {
   color: #fff;
 }
 
-/* brings the frame strip back once it's been hidden */
-#timelineShowBtn {
-  position: absolute;
-  right: 12px;
-  bottom: max(12px, calc(env(safe-area-inset-bottom) - 12px));
-  z-index: 70;
-  display: none;
-  width: 40px;
-  height: 40px;
-  border-radius: 20px;
-  background: rgba(30, 30, 30, 0.9);
-  border: 1px solid #444;
-}
-
-#timelineBar.collapsed ~ #timelineShowBtn {
-  display: flex;
-}
-
 /* a layer row's drag handle (layers panel) */
 .layer-grip {
   flex: 0 0 auto;
@@ -1519,4 +1494,11 @@ svg.icon {
 
 .tl-frame-cell.tl-gap .tl-ticks {
   opacity: 0.35;
+}
+
+/* the track's label: the layer's name — tap for the layers panel */
+.track-label-menu .track-label-name {
+  color: #8ab4ff;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
 }

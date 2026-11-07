@@ -10,10 +10,12 @@ export class LayersPanel {
   // onBeforeRemove(layer): about to delete that layer;
   // onMerge(layer): merge that layer into the one under it
   // onTintChange: a layer's color was chosen or taken off
-  constructor(layerManager, listEl, { onChange, onStructureChange, onBeforeRemove, onMerge, onTintChange } = {}) {
+  constructor(layerManager, listEl, { onChange, onStructureChange, onBeforeRemove, onMerge, onTintChange, onPick } = {}) {
     this.layerManager = layerManager;
     this.listEl = listEl;
     this.onChange = onChange ?? (() => {});
+    // a layer picked (its row tapped)
+    this.onPick = onPick ?? (() => {});
     this.onStructureChange = onStructureChange ?? (() => {});
     this.onBeforeRemove = onBeforeRemove ?? (() => {});
     this.onMerge = onMerge ?? (() => {});
@@ -243,6 +245,7 @@ export class LayersPanel {
         this.layerManager.setActive(layer.id);
         this.render();
         this.onChange();
+        this.onPick(layer);
       });
 
       // drag handle: pull the row up / down to restack the layer

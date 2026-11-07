@@ -105,8 +105,6 @@ const removeFrameBtn = document.getElementById('removeFrameBtn');
 const addFrameBtn = document.getElementById('addFrameBtn');
 const shiftLeftBtn = document.getElementById('shiftLeftBtn');
 const shiftRightBtn = document.getElementById('shiftRightBtn');
-const timelineToggleBtn = document.getElementById('timelineToggleBtn');
-const timelineShowBtn = document.getElementById('timelineShowBtn');
 const timelineBarEl = document.getElementById('timelineBar');
 const exportBtn = document.getElementById('exportBtn');
 
@@ -326,6 +324,11 @@ export async function startEditor(choice) {
       renderOnionSkin();
     },
     onMerge: layer => mergeLayerDown(layer),
+    // a layer picked: the frame strip shows its frames, the panel closes
+    onPick: () => {
+      timeline.render();
+      setLayersPanelOpen(false);
+    },
     // a layer's color chosen / taken off: its frames' pictures change too;
     // a color chosen shows (the colors mode comes on)
     onTintChange: layer => {
@@ -397,6 +400,8 @@ export async function startEditor(choice) {
       renderOnionSkin();
     },
     onActivateLayer: () => layersPanel.render(),
+    // the track's label: the layers panel, to pick another layer
+    onLayerMenu: () => setLayersPanelOpen(true),
     onReorder: (layer, from, to) => {
       // layer.moveFrame() already ran (Timeline performs the move itself);
       // record it here after the fact since a pure index swap is safe to
@@ -2765,38 +2770,6 @@ export async function startEditor(choice) {
   shiftLeftBtn.addEventListener('click', () => shiftFrames(-1));
   shiftRightBtn.addEventListener('click', () => shiftFrames(1));
 
-  // hide the frame strip from the strip itself; a small button in the
-  // corner brings it back
-  // how many tracks (layers) the timeline shows: 3, 1 (the selected
-  // layer's) or none — the button goes round them. It lies over the canvas,
-  // so the picture stays where it is. Remembered.
-  const TRACK_MODES = [3, 1, 0];
-  let tracksShown = 3;
-  try {
-    const saved = Number(localStorage.getItem('artist-tracks-shown'));
-    if (TRACK_MODES.includes(saved) && localStorage.getItem('artist-tracks-shown') !== null) tracksShown = saved;
-  } catch {
-    // default
-  }
-  function setTracksShown(n) {
-    tracksShown = n;
-    timelineBarEl.style.setProperty('--tracks', String(Math.max(1, n)));
-    timelineBarEl.classList.toggle('no-tracks', n === 0);
-    const next = TRACK_MODES[(TRACK_MODES.indexOf(n) + 1) % TRACK_MODES.length];
-    setIcon(timelineToggleBtn, next > n ? 'chevron-up' : 'chevron-down');
-    timelineToggleBtn.title = `Слоёв на дорожке: ${n} (нажмите — ${next})`;
-    try {
-      localStorage.setItem('artist-tracks-shown', String(n));
-    } catch {
-      // not remembered — still applies now
-    }
-    syncTimelineHeight();
-    timeline.revealActive();
-  }
-  setTracksShown(tracksShown);
-  timelineToggleBtn.addEventListener('click', () => setTracksShown(TRACK_MODES[(TRACK_MODES.indexOf(tracksShown) + 1) % TRACK_MODES.length]));
-  // (left from when the strip could be hidden whole)
-  timelineShowBtn.addEventListener('click', () => setTracksShown(3));
 
   // undo/redo may have to wait for a frame to decode — don't let a second
   // tap interleave with one still in flight
