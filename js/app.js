@@ -1,0 +1,56 @@
+// The app's entry: the home screen first. The editor (main.js and what it
+// needs — most of the code) isn't needed there; it's fetched in the
+// background meanwhile and started once a project is chosen.
+
+import { dlog, perf } from './DebugLog.js';
+import { applyIcons } from './Icons.js';
+import { installTapFix } from './TapFix.js';
+import { showHomeScreen } from './HomeScreen.js';
+
+// how long the page took to come up (from the reload), and from where
+function logLoad() {
+  const nav = performance.getEntriesByType('navigation')[0];
+  const res = performance.getEntriesByType('resource');
+  const js = res.filter(r => /\.(js|wasm)$/.test(r.name));
+  dlog('load', {
+    shown: Math.round(performance.now()),
+    html: nav ? Math.round(nav.responseEnd) : null,
+    files: js.length,
+    // (0: came from a cache, not the network)
+    kb: Math.round(js.reduce((s, r) => s + (r.transferSize || 0), 0) / 1024),
+    lastFile: js.length ? Math.round(Math.max(...js.map(r => r.responseEnd))) : null,
+    sw: Boolean(navigator.serviceWorker?.controller),
+  });
+}
+
+let editor = null;
+function loadEditor() {
+  if (!editor) {
+    const t0 = performance.now();
+    editor = import('./main.js');
+    editor.then(() => perf('editor-load', t0), () => {});
+  }
+  return editor;
+}
+
+// reduce the odds the OS clears IndexedDB storage under disk pressure —
+// best-effort, browsers grant/deny silently on their own heuristics
+navigator.storage?.persist?.().catch(() => {});
+applyIcons();
+installTapFix();
+
+const choice = await showHomeScreen(() => {
+  logLoad();
+  // the editor fetched while the list is looked at
+  setTimeout(loadEditor, 200);
+});
+const t0 = performance.now();
+try {
+  const { startEditor } = await loadEditor();
+  perf('editor-ready', t0);
+  await startEditor(choice);
+} catch (e) {
+  dlog('editor-error', { msg: String(e?.message || e) });
+  alert('Не удалось загрузить редактор: ' + (e?.message || e));
+  location.reload();
+}

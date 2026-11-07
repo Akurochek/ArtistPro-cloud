@@ -1,61 +1,67 @@
 // own prefix: the computer version (artist-cache-*) may share the origin
 const CACHE_PREFIX = 'artist-cloud-';
-const CACHE_NAME = `${CACHE_PREFIX}v4`;
+// bump with every change: a new version is fetched whole, in the background
+const CACHE_NAME = `${CACHE_PREFIX}v22`;
 
 const APP_SHELL = [
   './',
   './index.html',
   './css/style.css',
   './manifest.json',
-  './js/main.js',
-  './js/Layer.js',
-  './js/Frame.js',
+  './js/BackgroundDialog.js',
   './js/BlobKey.js',
+  './js/Compute.js',
+  './js/DebugLog.js',
+  './js/Display.js',
   './js/Easing.js',
-  './js/ObjectLayer.js',
-  './js/LayerManager.js',
-  './js/History.js',
-  './js/Stroke.js',
-  './js/LayersPanel.js',
-  './js/ViewTransform.js',
+  './js/ExportDialog.js',
+  './js/Frame.js',
   './js/GestureMath.js',
+  './js/History.js',
+  './js/HomeScreen.js',
+  './js/Icons.js',
+  './js/Layer.js',
+  './js/LayerManager.js',
+  './js/LayersPanel.js',
+  './js/MergeLayers.js',
+  './js/Mp4Muxer.js',
   './js/NewCanvasDialog.js',
-  './js/floodFill.js',
+  './js/ObjectLayer.js',
+  './js/ProjectBackup.js',
+  './js/ProjectFormat.js',
+  './js/ProjectLayers.js',
   './js/Selection.js',
-  './js/Warp.js',
   './js/SelectionOverlay.js',
   './js/Storage.js',
-  './js/HomeScreen.js',
+  './js/Stroke.js',
+  './js/TapFix.js',
   './js/Timeline.js',
-  './js/ExportDialog.js',
   './js/VideoExport.js',
-  './js/Mp4Muxer.js',
-  './js/BackgroundDialog.js',
-  './js/ProjectBackup.js',
   './js/VideoImport.js',
   './js/VideoImportDialog.js',
   './js/VideoPlacement.js',
-  './js/DebugLog.js',
-  './js/Display.js',
-  './js/Icons.js',
-  './js/TapFix.js',
-  './js/MergeLayers.js',
-  './js/ProjectFormat.js',
-  './js/CloudStore.js',
-  './js/firebaseConfig.js',
-  './js/vendor/firebase/firebase-app.js',
-  './js/vendor/firebase/firebase-auth.js',
-  './js/vendor/firebase/firebase-firestore-lite.js',
+  './js/ViewTransform.js',
+  './js/Warp.js',
+  './js/app.js',
+  './js/compute.worker.js',
+  './js/computeOps.js',
+  './js/floodFill.js',
+  './js/hash.js',
+  './js/main.js',
+  './js/wasmCore.js',
+  './js/wasm/artist_core.wasm',
+  './icons/apple-touch-icon.png',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',
-  './icons/apple-touch-icon.png',
 ];
 
+// a new version: every file fetched fresh (not from the browser's cache)
+// into a cache of its own, then it takes over
 self.addEventListener('install', event => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then(cache => cache.addAll(APP_SHELL))
+      .then(cache => cache.addAll(APP_SHELL.map(url => new Request(url, { cache: 'reload' }))))
       .then(() => self.skipWaiting()),
   );
 });
@@ -70,22 +76,22 @@ self.addEventListener('activate', event => {
   );
 });
 
-// Network-first: always prefer a fresh response while online, so active
-// development never shows stale cached code. Cache is only a fallback
-// for when there's no network at all (the actual offline/PWA benefit).
+// Cache first: the app's files come from this version's cache at once, no
+// waiting on the network — a reload is near instant. All of them from the
+// same version: a newer one only arrives whole (install above), so old and
+// new files never mix. Anything not in the list is fetched and kept.
 self.addEventListener('fetch', event => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
-  // (sign-in and the cloud are other origins: never cached)
   if (url.origin !== self.location.origin) return;
-
+  // the dev server's log (dev_server.py): always the live answer
+  if (url.pathname.endsWith('/__log')) return;
   event.respondWith(
-    fetch(event.request)
+    caches.open(CACHE_NAME).then(cache => cache.match(event.request, { ignoreSearch: true }).then(hit => hit || fetch(event.request)
       .then(response => {
-        const copy = response.clone();
-        caches.open(CACHE_NAME).then(cache => cache.put(event.request, copy));
+        if (response.ok) cache.put(event.request, response.clone());
         return response;
       })
-      .catch(() => caches.match(event.request).then(cached => cached || caches.match('./index.html'))),
+      .catch(() => cache.match('./index.html')))),
   );
 });

@@ -3,6 +3,7 @@
 // view. It's a plain picture: whoever drew it redraws it after the view
 // moves (main.js: redrawOverlay).
 import { drawWarped } from './Warp.js';
+import { perfAdd } from './DebugLog.js';
 
 export class SelectionOverlay {
   constructor(display) {
@@ -138,6 +139,7 @@ export class SelectionOverlay {
     const key = `${quad.map(p => `${p.x},${p.y}`).join(';')}|${d}`;
     let w = this._warped;
     if (!w || w.src !== src || w.key !== key) {
+      const tb = performance.now();
       const c = w?.canvas ?? document.createElement('canvas');
       c.width = Math.max(1, Math.ceil(bw * d));
       c.height = Math.max(1, Math.ceil(bh * d));
@@ -147,6 +149,7 @@ export class SelectionOverlay {
       for (let i = 0; i < 4; i++) side = Math.max(side, Math.hypot(xs[(i + 1) % 4] - xs[i], ys[(i + 1) % 4] - ys[i]) * d);
       drawWarped(cx, this._previewCopy(src, side), quad);
       w = this._warped = { src, key, canvas: c };
+      perfAdd('warp-build', performance.now() - tb);
     }
     ctx.save();
     ctx.globalAlpha = alpha;

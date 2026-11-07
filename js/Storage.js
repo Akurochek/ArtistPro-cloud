@@ -1,8 +1,21 @@
-import { Frame, readFrameImage, drawFrameImage, extentFromRect, rectFromExtent, encodeCanvas, TILE } from './Frame.js';
+import { blobKey, rememberKey } from './BlobKey.js';
 
 const DB_NAME = 'artist-db';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const STORE = 'projects';
+// pictures, one entry each, keyed by a hash of their content (BlobKey) —
+// shared by every project (and every frame) that holds the same picture
+const BLOBS = 'blobs';
+
+// A project is stored as a small record whose pictures are references
+// ({ $blob: key }) to BLOBS. Saving writes only pictures not stored yet,
+// so a save after one stroke writes a tile or two, not the whole animation
+// again (which took seconds on a phone). A picture is written once and
+// never rewritten — Safari would otherwise invalidate the Blob read from
+// it while it's still in use — and goes only when no project refers to it
+// any more (collectGarbage, run from the home screen).
+// Records saved before (version 2) hold their pictures inline; they're
+// read as they are and converted by their next save.
 
 function openDB() {
   return new Promise((resolve, reject) => {
@@ -13,207 +26,191 @@ function openDB() {
         const store = db.createObjectStore(STORE, { keyPath: 'id', autoIncrement: true });
         store.createIndex('updatedAt', 'updatedAt');
       }
+      if (!db.objectStoreNames.contains(BLOBS)) db.createObjectStore(BLOBS);
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
 }
 
+let dbPromise = null;
+function db() {
+  dbPromise ??= openDB();
+  dbPromise.catch(() => { dbPromise = null; });
+  return dbPromise;
+}
+
+const isRef = v => v && typeof v === 'object' && typeof v.$blob === 'string' && Object.keys(v).length === 1;
+
+// value with every Blob in it replaced by f(blob) (objects and arrays copied, the rest as is)
+function mapBlobs(value, f) {
+  if (value instanceof Blob) return f(value);
+  if (Array.isArray(value)) return value.map(v => mapBlobs(v, f));
+  if (value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
+    const out = {};
+    for (const k of Object.keys(value)) out[k] = mapBlobs(value[k], f);
+    return out;
+  }
+  return value;
+}
+
+// every { $blob } reference in a stored record
+function eachRef(value, f) {
+  if (isRef(value)) f(value.$blob);
+  else if (Array.isArray(value)) value.forEach(v => eachRef(v, f));
+  else if (value && typeof value === 'object' && !(value instanceof Blob)) for (const k of Object.keys(value)) eachRef(value[k], f);
+}
+
+// the stored form's references back to Blobs (an inline Blob of an old record stays)
+function resolveRefs(value, got) {
+  if (isRef(value)) return got.get(value.$blob) ?? null;
+  if (Array.isArray(value)) return value.map(v => resolveRefs(v, got));
+  if (value && typeof value === 'object' && !(value instanceof Blob)) {
+    const out = {};
+    for (const k of Object.keys(value)) out[k] = resolveRefs(value[k], got);
+    return out;
+  }
+  return value;
+}
+
+// key -> Blob for the given keys (missing ones left out)
+function readBlobs(tx, keys) {
+  const store = tx.objectStore(BLOBS);
+  const got = new Map();
+  for (const key of keys) {
+    const req = store.get(key);
+    req.onsuccess = () => {
+      if (req.result instanceof Blob) {
+        rememberKey(req.result, key);
+        got.set(key, req.result);
+      }
+    };
+  }
+  return got;
+}
+
+const done = tx => new Promise((resolve, reject) => {
+  tx.oncomplete = () => resolve();
+  tx.onerror = () => reject(tx.error);
+  tx.onabort = () => reject(tx.error || new Error('запись прервана'));
+});
+
+// the home screen's list: name, dates, thumbnail — not the pictures
 export async function listProjects() {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE, 'readonly');
-    const req = tx.objectStore(STORE).getAll();
-    req.onsuccess = () => resolve((req.result || []).sort((a, b) => b.updatedAt - a.updatedAt));
-    req.onerror = () => reject(req.error);
-  });
+  const d = await db();
+  const tx = d.transaction([STORE, BLOBS], 'readonly');
+  const req = tx.objectStore(STORE).getAll();
+  let got = null;
+  req.onsuccess = () => {
+    got = readBlobs(tx, req.result.filter(r => isRef(r.thumbnail)).map(r => r.thumbnail.$blob));
+  };
+  await done(tx);
+  return req.result
+    .map(r => ({ id: r.id, name: r.name, updatedAt: r.updatedAt, thumbnail: isRef(r.thumbnail) ? got.get(r.thumbnail.$blob) ?? null : r.thumbnail ?? null }))
+    .sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
+// the whole project, its pictures as Blobs. inlinePictures: it's a record
+// from before pictures were stored apart (they came inline)
 export async function getProject(id) {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE, 'readonly');
-    const req = tx.objectStore(STORE).get(id);
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
+  const d = await db();
+  const tx = d.transaction([STORE, BLOBS], 'readonly');
+  const req = tx.objectStore(STORE).get(id);
+  let got = null;
+  req.onsuccess = () => {
+    if (!req.result) return;
+    const keys = new Set();
+    eachRef(req.result, k => keys.add(k));
+    got = readBlobs(tx, keys);
+  };
+  await done(tx);
+  if (!req.result) return null;
+  let inline = false;
+  mapBlobs(req.result, b => { inline = true; return b; });
+  return { ...resolveRefs(req.result, got), inlinePictures: inline };
 }
 
+// saves the record; returns its id (new or existing). Only pictures not
+// stored yet are written; the record itself is small
 export async function putProject(record) {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE, 'readwrite');
-    const req = tx.objectStore(STORE).put(record);
-    req.onsuccess = () => resolve(req.result); // the id (new or existing)
-    tx.onerror = () => reject(tx.error);
-  });
+  // keys first: hashing reads bytes, and a transaction can't wait for that
+  const blobs = new Map(); // key -> Blob
+  const keyOf = new Map(); // Blob -> key
+  const found = [];
+  mapBlobs(record, b => { found.push(b); return b; });
+  for (const b of found) {
+    if (keyOf.has(b)) continue;
+    const key = await blobKey(b);
+    keyOf.set(b, key);
+    blobs.set(key, b);
+  }
+  const stored = mapBlobs(record, b => ({ $blob: keyOf.get(b) }));
+  delete stored.inlinePictures;
+  const d = await db();
+  const tx = d.transaction([STORE, BLOBS], 'readwrite');
+  const bs = tx.objectStore(BLOBS);
+  for (const [key, blob] of blobs) {
+    // never over an existing one: the Blob read from it may be in use
+    const req = bs.getKey(key);
+    req.onsuccess = () => {
+      if (req.result === undefined) bs.put(blob, key);
+    };
+  }
+  const put = tx.objectStore(STORE).put(stored);
+  await done(tx);
+  return put.result;
 }
 
 export async function deleteProject(id) {
-  const db = await openDB();
-  return new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE, 'readwrite');
-    tx.objectStore(STORE).delete(id);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  const d = await db();
+  const tx = d.transaction(STORE, 'readwrite');
+  tx.objectStore(STORE).delete(id);
+  await done(tx);
 }
 
-// only frames whose pixels changed since the last save get re-encoded
-// (Frame.encode() returns the existing blob otherwise); blank frames are
-// stored without pixels. A frame is either tiles ({ x, y, blob }: tile
-// coordinates, TILE layer pixels each, relative to the camera) or — an
-// untouched imported video frame / older project — one image: blob + rect,
-// the area it covers as fractions of the camera.
-export function serializeLayers(layerManager) {
-  return Promise.all(layerManager.layers.map(async layer => {
-    // an object layer: its picture and key poses (see ObjectLayer)
-    if (layer.kind === 'object') {
-      // drawn on since it was last encoded
-      if (layer.piece.dirty) {
-        layer.piece.blob = await encodeCanvas(layer.piece.canvas, 'png');
-        layer.piece.dirty = false;
-      }
-      const { blob, w, h } = layer.piece;
-      return {
-        kind: 'object', name: layer.name, opacity: layer.opacity, visible: layer.visible, tint: layer.tint ?? null,
-        encoding: 'png', frames: [], object: { piece: { blob, w, h }, keys: layer.keys.map(k => ({ ...k })) },
-      };
-    }
-    // movements (frame.motion, see main.js) whose first frame is still there
-    const motions = [];
-    const motionIndex = new Map();
-    for (const f of layer.frames) {
-      const m = f.motion;
-      if (!m || motionIndex.has(m) || (!m.withStart && !layer.frames.includes(m.base))) continue;
-      motionIndex.set(m, motions.length);
-      motions.push(serializeMotion(layer, m));
-    }
-    const frames = await Promise.all(layer.frames.map(async frame => {
-      const s = await frame.serialize();
-      // guide: the frame's fill borders (tiles), if it has any
-      const guide = s.guide?.length ? s.guide : undefined;
-      // motion: which of the layer's movements made it; motionEdited: drawn on since
-      const motion = motionIndex.has(frame.motion)
-        ? { motion: motionIndex.get(frame.motion), motionEdited: frame.version !== frame.motionVersion }
-        : {};
-      // gap: an empty stretch between frames (frames keep their place in time)
-      if (frame.gap && frame.isBlank) return { duration: frame.duration, tiles: [], tileSize: TILE, gap: true };
-      if (s.tiles) return { duration: frame.duration, tiles: s.tiles, tileSize: TILE, guide, ...motion };
-      return { duration: frame.duration, blob: s.blob, rect: rectFromExtent(layer, s.extent), guide, ...motion };
-    }));
-    // pixels: the scale the tiles are drawn at — so a later version that
-    // draws at another one can convert them (ProjectFormat.fitLayerPixels)
-    return {
-      name: layer.name, opacity: layer.opacity, visible: layer.visible, tint: layer.tint ?? null, encoding: layer.encoding,
-      pixels: { dpr: layer.dpr, tileSize: TILE }, frames, motions: motions.length ? motions : undefined, start: layer.start || undefined,
-    };
-  }));
-}
-
-// a movement as stored: base — the index of the frame it starts on
-function serializeMotion(layer, m) {
-  const { blob, x, y, w, h } = m.piece;
-  return {
-    base: m.base ? layer.frames.indexOf(m.base) : -1,
-    withStart: Boolean(m.withStart),
-    piece: { blob, x, y, w, h },
-    template: [...m.template.values()].map(t => ({ x: t.tx, y: t.ty, blob: t.blob })),
-    end: m.end,
-    easing: m.easing,
-    count: m.count,
-    bend: m.bend,
-    waypoints: m.waypoints,
-    path: m.path,
+// a second project with the same contents and its own name — the pictures
+// are shared, nothing is copied. Returns the new id
+export async function duplicateProject(id, name) {
+  const d = await db();
+  const tx = d.transaction(STORE, 'readwrite');
+  const store = tx.objectStore(STORE);
+  const req = store.get(id);
+  let added = null;
+  req.onsuccess = () => {
+    if (!req.result) return;
+    const copy = { ...req.result, name, updatedAt: Date.now() };
+    delete copy.id;
+    added = store.add(copy);
   };
+  await done(tx);
+  return added?.result ?? null;
 }
 
-function restoreMotion(frames, saved) {
-  return {
-    base: saved.base >= 0 ? frames[saved.base] : null,
-    withStart: Boolean(saved.withStart),
-    piece: { ...saved.piece, canvas: null },
-    template: new Map(saved.template.map(t => [`${t.x},${t.y}`, { tx: t.x, ty: t.y, blob: t.blob }])),
-    end: saved.end,
-    easing: saved.easing,
-    count: saved.count,
-    bend: saved.bend ?? null,
-    waypoints: saved.waypoints ?? null,
-    path: saved.path ?? null,
-  };
-}
-
-// frames stay encoded — only the ones on screen get decoded (on demand, by
-// Layer), so opening a long animation costs neither time nor memory
-export function restoreLayers(layerManager, savedLayers) {
-  for (const saved of savedLayers) {
-    if (saved.kind === 'object') {
-      const o = saved.object;
-      const layer = layerManager.addObjectLayer(saved.name, { piece: { canvas: null, blob: o.piece.blob, w: o.piece.w, h: o.piece.h }, keys: o.keys });
-      layer.opacity = saved.opacity;
-      layer.visible = saved.visible;
-      layer.tint = saved.tint ?? null;
-      layer.ready().catch(() => {});
-      continue;
-    }
-    const layer = layerManager.addLayer(saved.name, { encoding: saved.encoding || 'png' });
-    layer.opacity = saved.opacity;
-    layer.visible = saved.visible;
-    layer.tint = saved.tint ?? null;
-    layer.start = saved.start ?? 0;
-    layer.replaceFrames(saved.frames.map(f => {
-      const duration = Math.max(1, Math.round(f.duration ?? 1));
-      const frame = f.tiles
-        ? Frame.fromTiles(layer, duration, f.tiles)
-        : new Frame(layer, duration, f.blob ?? null, extentFromRect(layer, f.rect));
-      if (f.guide?.length) {
-        frame.guide = Frame.fromTiles(layer, duration, f.guide);
-        frame.guide.isGuide = true;
+// pictures no project refers to any more (strokes undone and saved over,
+// deleted projects): removed, all in one transaction so a save can't
+// slip in between. Returns how many went
+export async function collectGarbage() {
+  const d = await db();
+  const tx = d.transaction([STORE, BLOBS], 'readwrite');
+  const records = tx.objectStore(STORE).getAll();
+  const keys = tx.objectStore(BLOBS).getAllKeys();
+  let removed = 0;
+  const sweep = () => {
+    if (records.readyState !== 'done' || keys.readyState !== 'done') return;
+    const used = new Set();
+    for (const r of records.result) eachRef(r, k => used.add(k));
+    const bs = tx.objectStore(BLOBS);
+    for (const k of keys.result) {
+      if (!used.has(k)) {
+        bs.delete(k);
+        removed++;
       }
-      if (f.gap) frame.gap = true;
-      return frame;
-    }));
-    const motions = (saved.motions ?? []).map(m => restoreMotion(layer.frames, m));
-    saved.frames.forEach((f, i) => {
-      const m = motions[f.motion];
-      if (!m || (!m.withStart && !m.base)) return;
-      layer.frames[i].motion = m;
-      // drawn on after it was made: never equal to its version
-      layer.frames[i].motionVersion = f.motionEdited ? -1 : layer.frames[i].version;
-    });
-    layer.applyVisualState();
-  }
-}
-
-export async function makeThumbnail(layerManager, docWidth, docHeight, maxSize = 300) {
-  const scale = Math.min(maxSize / docWidth, maxSize / docHeight, 1);
-  const w = Math.max(1, Math.round(docWidth * scale));
-  const h = Math.max(1, Math.round(docHeight * scale));
-  const c = document.createElement('canvas');
-  c.width = w;
-  c.height = h;
-  const ctx = c.getContext('2d');
-  layerManager.drawBackgroundOnto(ctx, w, h);
-  for (const layer of layerManager.layers) {
-    if (!layer.visible) continue;
-    if (layer.ended) continue; // past its last frame: nothing there
-    if (layer.kind === 'object') {
-      await layer.ready().catch(() => {});
-      ctx.save();
-      ctx.globalAlpha = layer.opacity;
-      ctx.scale(w / docWidth, h / docHeight);
-      layer.drawAt(ctx, layer.time);
-      ctx.restore();
-      continue;
     }
-    const src = await readFrameImage(layer.currentFrame, { width: w, height: h }).catch(() => null);
-    if (!src) continue;
-    ctx.globalAlpha = layer.opacity;
-    drawFrameImage(ctx, src, w, h);
-    src.release();
-  }
-  ctx.globalAlpha = 1;
-  return new Promise(resolve => c.toBlob(blob => resolve(blob), 'image/png'));
+  };
+  records.addEventListener('success', sweep);
+  keys.addEventListener('success', sweep);
+  await done(tx);
+  return removed;
 }
 
 // Safari keeps a Blob read out of IndexedDB as a reference to the stored

@@ -1,3 +1,4 @@
 artist-log.txt
 projects/
 __pycache__/
+rust/target/

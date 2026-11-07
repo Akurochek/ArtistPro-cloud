@@ -1,4 +1,4 @@
-import { Frame, invalidateDisplay } from './Frame.js';
+import { Frame, invalidateDisplay, previewSizeNow } from './Frame.js';
 
 let nextId = 1;
 
@@ -7,6 +7,8 @@ const MAX_DPR = 2;
 // frames decoded ahead of the playhead during playback, so playing back
 // encoded frames doesn't stutter waiting on each decode
 const PLAYBACK_LOOKAHEAD = 4;
+// with previews (small, Frame.js) further ahead fits in less memory
+const PREVIEW_LOOKAHEAD = 8;
 
 // pixel ratio and the camera's size in pixels for a document of
 // cssWidth × cssHeight. Depends on the document only (not the device), so
@@ -115,6 +117,17 @@ export class Layer {
 
   _syncDisplay() {
     const frame = this.currentFrame;
+    // playing from previews: its preview (Display shows the last ready one
+    // until this one is)
+    if (previewSizeNow()) {
+      if (!frame.previewReady && !frame.isBlank) {
+        frame.loadPreview(true).then(ok => {
+          if (ok && this.currentFrame === frame) invalidateDisplay();
+        }, () => {});
+      }
+      invalidateDisplay();
+      return;
+    }
     // its fill borders show on screen too
     if (frame.guide && !frame.guide.resident) frame.guide.load(true).catch(() => {});
     if (frame.ensureResident()) {
@@ -135,7 +148,7 @@ export class Layer {
   keepFrames(playing, onion = false) {
     const i = this.currentFrameIndex;
     const n = this.frames.length;
-    const ahead = playing ? PLAYBACK_LOOKAHEAD : onion ? 1 : 0;
+    const ahead = playing ? (previewSizeNow() ? PREVIEW_LOOKAHEAD : PLAYBACK_LOOKAHEAD) : onion ? 1 : 0;
     const keep = [];
     if (onion && i > 0) keep.push(this.frames[i - 1]);
     for (let k = 0; k <= ahead && k < n; k++) keep.push(this.frames[(i + k) % n]);
@@ -143,6 +156,12 @@ export class Layer {
   }
 
   prefetch(playing, onion = false) {
+    if (playing && previewSizeNow()) {
+      for (const frame of this.keepFrames(true)) {
+        if (!frame.previewReady && !frame.isBlank) frame.loadPreview().catch(() => {});
+      }
+      return;
+    }
     for (const frame of this.keepFrames(playing, onion)) {
       if (frame.resident || frame.isBlank || frame === this.currentFrame) continue;
       frame.load().then(() => this.onFrameReady?.(this, frame), () => {});

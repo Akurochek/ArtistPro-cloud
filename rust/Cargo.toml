@@ -1,0 +1,21 @@
+[package]
+name = "artist-core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# The pixel loops of the background thread (js/compute.worker.js) as
+# WebAssembly: picture hashes, the fill, a transform's ✓. Build:
+#   cargo build --release --target wasm32-unknown-unknown
+#   cp target/wasm32-unknown-unknown/release/artist_core.wasm ../js/wasm/
+# No dependencies, no bindgen: plain exported functions over the module's
+# memory (js/wasmCore.js does the copying in and out).
+
+[lib]
+crate-type = ["cdylib"]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"

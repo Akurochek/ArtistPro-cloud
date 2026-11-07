@@ -120,18 +120,27 @@ function triangle(ctx, src, s, d, px) {
 // by pixel (bilinear, premultiplied — no dark fringe on soft edges).
 // Returns { canvas, x, y }: x, y where the canvas's top-left goes
 export function warpCanvas(src, quad) {
+  const sdata = src.getContext('2d').getImageData(0, 0, src.width, src.height).data;
+  return pixelsToCanvas(warpPixels(sdata, src.width, src.height, quad));
+}
+
+// warpPixels' result as a canvas: { canvas, x, y }
+export function pixelsToCanvas({ data, width, height, x, y }) {
+  const out = document.createElement('canvas');
+  out.width = width;
+  out.height = height;
+  out.getContext('2d').putImageData(new ImageData(data, width, height), 0, 0);
+  return { canvas: out, x, y };
+}
+
+// the same on RGBA pixels (sdata: sw × sh) — no canvas, so it runs in a
+// worker too. Returns { data, width, height, x, y }
+export function warpPixels(sdata, sw, sh, quad) {
   const xs = quad.map(p => p.x), ys = quad.map(p => p.y);
   const x0 = Math.floor(Math.min(...xs)) - 1, y0 = Math.floor(Math.min(...ys)) - 1;
   const x1 = Math.ceil(Math.max(...xs)) + 1, y1 = Math.ceil(Math.max(...ys)) + 1;
   const W = Math.max(1, x1 - x0), H = Math.max(1, y1 - y0);
-  const sw = src.width, sh = src.height;
-  const sdata = src.getContext('2d').getImageData(0, 0, sw, sh).data;
-  const out = document.createElement('canvas');
-  out.width = W;
-  out.height = H;
-  const octx = out.getContext('2d');
-  const img = octx.createImageData(W, H);
-  const o = img.data;
+  const o = new Uint8ClampedArray(W * H * 4);
   const { A, B, C, D, E, F, G, H: Hh, I } = squareToQuad(quad).inverse;
   for (let y = 0; y < H; y++) {
     // s·w, t·w and w at the row's first pixel centre, then one step per pixel
@@ -164,6 +173,5 @@ export function warpCanvas(src, quad) {
       o[j + 3] = al;
     }
   }
-  octx.putImageData(img, 0, 0);
-  return { canvas: out, x: x0, y: y0 };
+  return { data: o, width: W, height: H, x: x0, y: y0 };
 }

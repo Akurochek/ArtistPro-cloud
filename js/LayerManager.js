@@ -1,6 +1,6 @@
 import { Layer } from './Layer.js';
 import { ObjectLayer } from './ObjectLayer.js';
-import { setKeepProvider, invalidateDisplay } from './Frame.js';
+import { setKeepProvider, setPreviewKeepProvider, previewSizeNow, invalidateDisplay } from './Frame.js';
 
 // mirrors CSS background-size:cover — scales img to fill dw x dh, cropping
 // whichever axis overflows, centered. Keeps the offscreen export/thumbnail
@@ -35,7 +35,11 @@ export class LayerManager {
     // (layer, frame) — an encoded frame finished decoding and can be shown
     this.onFrameReady = null;
     // (a kept frame keeps its fill borders too)
-    setKeepProvider(() => this.layers.flatMap(l => l.keepFrames(this.playing, this.onion)).flatMap(f => (f.guide ? [f, f.guide] : [f])));
+    // (playing from previews: no full frame needs to stay — Frame.js)
+    setKeepProvider(() => (this.playing && previewSizeNow()
+      ? []
+      : this.layers.flatMap(l => l.keepFrames(this.playing, this.onion)).flatMap(f => (f.guide ? [f, f.guide] : [f]))));
+    setPreviewKeepProvider(() => this.layers.flatMap(l => l.keepFrames(true)));
   }
 
   // the background isn't a real layer (doesn't show in the layers panel,

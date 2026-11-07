@@ -17,6 +17,12 @@
 // it gives the tile a canvas of its own first), so 40 copies of a picture
 // cost the memory of one.
 //
+// While playing, frames are shown from previews instead: each tile decoded
+// at the size the screen needs (setPreviewSize — a half or a quarter of a
+// tile when the whole camera is in view), a few times less memory than
+// full tiles, so the frames ahead of the playhead all fit. They're shared
+// like decoded tiles and all dropped when playback stops.
+//
 // A frame can also hold a single image covering one rectangle — "legacy":
 // projects saved before tiles, and imported video frames. It's split into
 // tiles when the frame becomes resident, and stays the stored form until
@@ -33,6 +39,7 @@ const JPEG_QUALITY = 0.85;
 const resident = new Set();
 let clock = 0;
 let keepProvider = () => [];
+let previewKeepProvider = () => [];
 let enforceScheduled = false;
 let enforcing = false;
 let enforceAgain = false;
@@ -41,6 +48,11 @@ let invalidate = () => {};
 // LayerManager registers the frames that must stay resident right now
 export function setKeepProvider(fn) {
   keepProvider = fn;
+}
+
+// and the frames whose previews must stay while playing (the ones about to play)
+export function setPreviewKeepProvider(fn) {
+  previewKeepProvider = fn;
 }
 
 // the screen (Display) registers how to request a redraw
@@ -77,12 +89,14 @@ function makeLimiter(max) {
 
 const decodeLimit = makeLimiter(2);
 
-// size: null (full) or { width, height }
-function decodeBlob(blob, size = null, urgent = false) {
+// size: null (full) or { width, height }; quality of the shrinking: 'low'
+// (thumbnails) or 'high' (playback previews — Safari's 'low' is nearly
+// unsmoothed: jagged lines that crawl from frame to frame)
+function decodeBlob(blob, size = null, urgent = false, quality = 'low') {
   return decodeLimit(async () => {
     if (size) {
       try {
-        return await createImageBitmap(blob, { resizeWidth: size.width, resizeHeight: size.height, resizeQuality: 'low' });
+        return await createImageBitmap(blob, { resizeWidth: size.width, resizeHeight: size.height, resizeQuality: quality });
       } catch {
         // resize options unsupported — fall through to a full decode
       }
@@ -185,6 +199,95 @@ function residentBytes() {
   return n * TILE_BYTES;
 }
 
+// ---- previews (playback) ----
+
+const PREVIEW_BUDGET_BYTES = 96 * 1024 * 1024;
+let previewSize = 0; // > 0 while playing: tiles shown as size × size previews
+const previewTiles = new Map(); // "key@size" -> { key, canvas, users } (shared, as sharedTiles)
+const withPreview = new Set(); // frames holding previews
+
+// playback starts (size: a tile's side on screen, a power of two below
+// TILE) or stops (0 — the previews stay for the screen to show till the
+// full frames are back: dropAllPreviews then)
+export function setPreviewSize(size) {
+  if (size === previewSize) return;
+  previewSize = size;
+  if (size) dropAllPreviews(); // (another size)
+}
+
+export function dropAllPreviews() {
+  for (const f of [...withPreview]) f.dropPreview();
+}
+
+// playing from previews: the full frames decoded before are let go (those
+// not pinned), so they don't sit in memory next to the previews
+export function releaseFullFrames() {
+  for (const f of [...resident]) if (!f.isKept()) f.evict();
+}
+
+export function previewSizeNow() {
+  return previewSize;
+}
+
+function previewBytes() {
+  let n = 0;
+  for (const e of previewTiles.values()) n += e.canvas.width * e.canvas.height * 4;
+  return n;
+}
+
+function smallCanvas(size) {
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  return c;
+}
+
+// the preview of an encoded tile picture, shared
+async function sharePreview(blob, size, urgent) {
+  const key = `${await blobKey(blob)}@${size}`;
+  let entry = previewTiles.get(key);
+  if (!entry) {
+    let p = decoding.get(key);
+    if (!p) {
+      p = (async () => {
+        const bitmap = await decodeBlob(blob, { width: size, height: size }, urgent, 'high');
+        const canvas = smallCanvas(size);
+        // (smooth even where the decode came out full size)
+        const cx = canvas.getContext('2d');
+        cx.imageSmoothingQuality = 'high';
+        cx.drawImage(bitmap, 0, 0, size, size);
+        bitmap.close?.();
+        const e = { key, canvas, users: 0 };
+        previewTiles.set(key, e);
+        return e;
+      })();
+      decoding.set(key, p);
+      p.finally(() => decoding.delete(key)).catch(() => {});
+    }
+    entry = await p;
+  }
+  entry.users++;
+  return entry;
+}
+
+function unusePreview(entry) {
+  if (--entry.users > 0) return;
+  previewTiles.delete(entry.key);
+  releaseCanvas(entry.canvas);
+}
+
+// over the previews' budget: those of frames not about to play go,
+// least recently shown first
+function trimPreviews() {
+  if (previewBytes() <= PREVIEW_BUDGET_BYTES) return;
+  const kept = new Set(previewKeepProvider());
+  const old = [...withPreview].filter(f => !kept.has(f)).sort((a, b) => a.previewUsed - b.previewUsed);
+  for (const f of old) {
+    if (previewBytes() <= PREVIEW_BUDGET_BYTES) break;
+    f.dropPreview();
+  }
+}
+
 // tile coordinates of every tile touching rect (layer pixels)
 export function tileRange(r) {
   return {
@@ -239,6 +342,10 @@ export class Frame {
     this._loading = null;
     this._evicting = false;
     this._encoding = null;
+    // while playing: { size, tiles: [{ tx, ty, canvas, entry }] } (see previews above)
+    this.preview = null;
+    this.previewUsed = 0;
+    this._previewLoading = null;
     // fill borders drawn for this frame (a frame of their own: lines the
     // bucket stops at, never exported) — see guideFrame()
     this.guide = null;
@@ -597,6 +704,81 @@ export class Frame {
     return this.pins > 0 || (this.attached && keepProvider().includes(this));
   }
 
+  // its preview at the current preview size is there to show
+  get previewReady() {
+    return Boolean(previewSize) && this.preview?.size === previewSize;
+  }
+
+  // the tiles at preview size: from the encoded pictures (decoded small),
+  // or — not encoded yet (just drawn on) — scaled down from its tiles
+  loadPreview(urgent = false) {
+    const size = previewSize;
+    if (!size || this.isBlank || this.previewReady) return Promise.resolve(this.previewReady);
+    if (this._previewLoading?.size === size) return this._previewLoading.p;
+    const p = (async () => {
+      const k = size / TILE;
+      const tiles = [];
+      if (this.legacy && this.tiles.size === 0) {
+        // one image over a rect: decoded small once, cut into tile previews
+        const { blob, extent: e } = this.legacy;
+        const bitmap = await decodeBlob(blob, { width: Math.max(1, Math.round(e.w * k)), height: Math.max(1, Math.round(e.h * k)) }, urgent, 'high');
+        const { tx0, ty0, tx1, ty1 } = tileRange(e);
+        for (let ty = ty0; ty <= ty1; ty++) {
+          for (let tx = tx0; tx <= tx1; tx++) {
+            const canvas = smallCanvas(size);
+            const cx = canvas.getContext('2d');
+            cx.imageSmoothingQuality = 'high';
+            cx.drawImage(bitmap, (e.x - tx * TILE) * k, (e.y - ty * TILE) * k, e.w * k, e.h * k);
+            const entry = { key: null, canvas, users: 1 };
+            tiles.push({ tx, ty, canvas, entry });
+          }
+        }
+        bitmap.close?.();
+      } else {
+        await Promise.all([...this.tiles.values()].map(async t => {
+          if (t.blob && !t.dirty) {
+            const entry = await sharePreview(t.blob, size, urgent);
+            tiles.push({ tx: t.tx, ty: t.ty, canvas: entry.canvas, entry });
+          } else if (t.canvas) {
+            const canvas = smallCanvas(size);
+            const cx = canvas.getContext('2d');
+            cx.imageSmoothingQuality = 'high';
+            cx.drawImage(t.canvas, 0, 0, size, size);
+            tiles.push({ tx: t.tx, ty: t.ty, canvas, entry: { key: null, canvas, users: 1 } });
+          }
+        }));
+      }
+      // stopped meanwhile, or another size by now: not wanted
+      if (previewSize !== size) {
+        for (const t of tiles) (t.entry.key ? unusePreview(t.entry) : releaseCanvas(t.canvas));
+        return false;
+      }
+      this.dropPreview();
+      this.preview = { size, tiles };
+      this.previewUsed = ++clock;
+      withPreview.add(this);
+      trimPreviews();
+      return true;
+    })();
+    this._previewLoading = { size, p };
+    p.finally(() => {
+      if (this._previewLoading?.p === p) this._previewLoading = null;
+    }).catch(() => {});
+    return p;
+  }
+
+  // shown on screen just now (the last to go when previews are trimmed)
+  markPreviewShown() {
+    this.previewUsed = ++clock;
+  }
+
+  dropPreview() {
+    if (!this.preview) return;
+    for (const t of this.preview.tiles) (t.entry.key ? unusePreview(t.entry) : releaseCanvas(t.canvas));
+    this.preview = null;
+    withPreview.delete(this);
+  }
+
   async evict() {
     if (!this.resident || this._evicting) return;
     this._evicting = true;
@@ -635,6 +817,7 @@ export class Frame {
   // the whole layer is gone — nothing can bring this frame back
   release() {
     this.attached = false;
+    this.dropPreview();
     this._drop();
     this.tiles.clear();
     this.guide?.release();
@@ -740,5 +923,5 @@ async function enforceBudget() {
 
 // for tests/diagnostics
 export function residentStats() {
-  return { frames: resident.size, bytes: residentBytes(), shared: sharedTiles.size };
+  return { frames: resident.size, bytes: residentBytes(), shared: sharedTiles.size, previewFrames: withPreview.size, previewBytes: previewBytes() };
 }

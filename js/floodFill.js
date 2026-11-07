@@ -16,7 +16,23 @@ function colorsMatch(data, idx4, r, g, b, a, tolerance) {
 // filled pixels (Uint8Array, 1 = filled) when out is given.
 export function floodFill(ctx, width, height, startX, startY, fillColor, tolerance = 24, beforeWrite = null, walls = null, seep = 0, out = null) {
   const imageData = ctx.getImageData(0, 0, width, height);
-  const data = imageData.data;
+  const r = floodFillPixels(imageData.data, width, height, startX, startY, fillColor, tolerance, walls, seep);
+  if (!r) return null;
+  if (out) out.filled = r.filled;
+  const { minX, minY, maxX, maxY } = r.box;
+  beforeWrite?.(r.box);
+  ctx.putImageData(imageData, 0, 0, minX, minY, maxX - minX + 1, maxY - minY + 1);
+  return r.box;
+}
+
+// the fill itself, on RGBA pixels (data, width × height — changed in
+// place): { box, filled } or null. No canvas, so it runs in a worker too.
+// grow: how many pixels the filled area then reaches past its edge — under
+// the soft, half-see-through rim of the lines round it, which the fill
+// itself stops short of (it's no longer the colour tapped). Those pixels
+// are marked 2 in filled (the fill goes under what's there), the area
+// itself 1
+export function floodFillPixels(data, width, height, startX, startY, fillColor, tolerance = 24, walls = null, seep = 0, grow = 0) {
   const startIdx = startY * width + startX;
   const startIdx4 = startIdx * 4;
 
@@ -99,10 +115,40 @@ export function floodFill(ctx, width, height, startX, startY, fillColor, toleran
     }
   }
 
-  if (out) out.filled = visited;
-  const rectW = maxX - minX + 1;
-  const rectH = maxY - minY + 1;
-  beforeWrite?.({ minX, minY, maxX, maxY });
-  ctx.putImageData(imageData, 0, 0, minX, minY, rectW, rectH);
-  return { minX, minY, maxX, maxY };
+  // reach under the lines' soft rim: a few rings round the area (all eight
+  // neighbours, so corners round off), only into what isn't the tapped
+  // colour — the line and its rim, never on through a thin line into the
+  // open beyond it — and not into fill borders
+  let front = null;
+  for (let step = 0; step < grow; step++) {
+    if (!front) {
+      front = [];
+      for (let i = 0; i < visited.length; i++) if (visited[i]) front.push(i);
+    }
+    const next = [];
+    for (const idx of front) {
+      const x = idx % width;
+      const y = (idx / width) | 0;
+      for (let dy = -1; dy <= 1; dy++) {
+        const ny = y + dy;
+        if (ny < 0 || ny >= height) continue;
+        for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx;
+          if ((!dx && !dy) || nx < 0 || nx >= width) continue;
+          const n = ny * width + nx;
+          if (visited[n] || walls?.[n]) continue;
+          if (colorsMatch(data, n * 4, targetR, targetG, targetB, targetA, tolerance)) continue;
+          visited[n] = 2;
+          next.push(n);
+          if (nx < minX) minX = nx;
+          if (nx > maxX) maxX = nx;
+          if (ny < minY) minY = ny;
+          if (ny > maxY) maxY = ny;
+        }
+      }
+    }
+    front = next;
+  }
+
+  return { box: { minX, minY, maxX, maxY }, filled: visited };
 }

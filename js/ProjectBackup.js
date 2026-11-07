@@ -6,7 +6,7 @@
 // this is a rarely-used, user-initiated action, so the base64 size overhead
 // doesn't matter the way it would on a hot path.
 
-import { serializeLayers } from './Storage.js';
+import { serializeLayers } from './ProjectLayers.js';
 
 const FORMAT_VERSION = 1;
 

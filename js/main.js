@@ -1,30 +1,24 @@
-import { dlog, setStateProvider } from './DebugLog.js';
-import { squareToQuad, warpCanvas } from './Warp.js';
+import { dlog, setStateProvider, perf, perfAdd, setPerfContext } from './DebugLog.js';
+import { squareToQuad, warpCanvas, pixelsToCanvas } from './Warp.js';
+import { compute } from './Compute.js';
 import { Display } from './Display.js';
-import { applyIcons, setIcon } from './Icons.js';
+import { setIcon } from './Icons.js';
 import { mergeDown } from './MergeLayers.js';
-import { installTapFix } from './TapFix.js';
 import { LayerManager, drawImageCover } from './LayerManager.js';
 import { History } from './History.js';
 import { StrokeRenderer } from './Stroke.js';
 import { LayersPanel } from './LayersPanel.js';
 import { ViewTransform } from './ViewTransform.js';
 import { centroid, distance, angle } from './GestureMath.js';
-import { floodFill } from './floodFill.js';
 import { SelectionOverlay } from './SelectionOverlay.js';
 import { pathBoundingBox, extractRegions, clearMaskArea, clearMaskOnContext, regionsRectPx, regionsOutline } from './Selection.js';
-import { putProject, serializeLayers, restoreLayers, makeThumbnail, detachBlobs } from './Storage.js';
-import { saveToServer, serverAvailable, newServerId, cloudUser } from './CloudStore.js';
+import { putProject, detachBlobs } from './Storage.js';
+import { serializeLayers, restoreLayers, makeThumbnail } from './ProjectLayers.js';
 import { fitLayerPixels } from './ProjectFormat.js';
-import { Frame, encodeCanvas, releaseCanvas, residentStats, isTransparent, newTileCanvas, tileRange, intersectRect, TILE } from './Frame.js';
-import { showHomeScreen } from './HomeScreen.js';
+import { Frame, encodeCanvas, releaseCanvas, residentStats, isTransparent, newTileCanvas, tileRange, setPreviewSize, previewSizeNow, dropAllPreviews, releaseFullFrames, TILE } from './Frame.js';
 import { Timeline } from './Timeline.js';
 import { openExportDialog, showExportProgress, updateExportProgress, hideExportDialog } from './ExportDialog.js';
-import { exportCurrentFramePNG, exportAnimationMp4, shareOrDownload, isMp4ExportSupported } from './VideoExport.js';
 import { openBackgroundDialog } from './BackgroundDialog.js';
-import { exportProjectBackup } from './ProjectBackup.js';
-import { openVideo, extractFrames } from './VideoImport.js';
-import { openVideoImportDialog, showVideoImportProgress, hideVideoImportDialog } from './VideoImportDialog.js';
 import { placeVideo, coversDocument, drawPlaced, placedBounds } from './VideoPlacement.js';
 import { EASINGS, EASING_FNS } from './Easing.js';
 
@@ -116,15 +110,9 @@ const timelineShowBtn = document.getElementById('timelineShowBtn');
 const timelineBarEl = document.getElementById('timelineBar');
 const exportBtn = document.getElementById('exportBtn');
 
-async function main() {
-  // reduce the odds the OS clears IndexedDB storage under disk pressure —
-  // best-effort, no UI needed either way (browsers grant/deny silently based
-  // on their own heuristics).
-  navigator.storage?.persist?.().catch(() => {});
-  applyIcons();
-  installTapFix();
-
-  const choice = await showHomeScreen();
+// the editor, for the project chosen on the home screen (app.js) — choice:
+// { mode: 'open', project } or { mode: 'new', width, height }
+export async function startEditor(choice) {
 
   const docWidth = choice.mode === 'open' ? choice.project.docWidth : choice.width;
   const docHeight = choice.mode === 'open' ? choice.project.docHeight : choice.height;
@@ -156,29 +144,29 @@ async function main() {
   });
 
   let currentProjectId = choice.mode === 'open' ? choice.project.id : null;
-  // the project's backup folder on the computer (projects/<serverId>)
-  const currentServerId = (choice.mode === 'open' && choice.project.serverId) || newServerId();
   const projectName = choice.mode === 'open'
     ? (choice.project.name || 'Без названия')
     : `Проект ${new Date().toLocaleDateString('ru-RU')}`;
 
-  // autosave: to the phone only (IndexedDB), as soon as something changed —
-  // the computer is never involved (that's the save button's job)
+  // autosave: to the phone (IndexedDB), soon after something changed
   let saveTimer = null;
   function scheduleSave() {
     clearTimeout(saveTimer);
-    saveBtn.classList.add('unsaved'); // a dot: changes since the last backup
-    saveTimer = setTimeout(() => {
+    saveBtn.classList.add('unsaved'); // a dot: changes not stored yet
+    saveTimer = setTimeout(async () => {
       saveTimer = null;
-      doSave();
+      if ((await doSave()) && !saveTimer) saveBtn.classList.remove('unsaved');
     }, 800);
   }
-  // returns the saved record, or null (nothing saved)
-  async function doSave() {
+  // returns the saved record, or null (nothing saved); why: for the log
+  async function doSave(why = 'auto') {
     if (floatingFragment) return null; // don't persist a piece mid-air — save again once it's dropped
+    const t0 = performance.now();
     const layers = await serializeLayers(layerManager);
+    const t1 = performance.now();
     const activeLayerIndex = layerManager.layers.indexOf(layerManager.activeLayer);
     const thumbnail = await makeThumbnail(layerManager, docWidth, docHeight);
+    const t2 = performance.now();
     const record = {
       docWidth, docHeight, activeLayerIndex, layers, thumbnail,
       playhead: layerManager.playhead,
@@ -188,7 +176,6 @@ async function main() {
       backgroundImageBlob: layerManager.backgroundMode === 'image' ? layerManager.backgroundImageBlob : null,
       name: projectName,
       updatedAt: Date.now(),
-      serverId: currentServerId,
     };
     if (currentProjectId != null) record.id = currentProjectId;
     const id = await putProject(record).catch(e => {
@@ -196,33 +183,13 @@ async function main() {
       return null;
     });
     if (id == null) return null;
+    perf('save', t0, { why, encode: Math.round(t1 - t0), thumb: Math.round(t2 - t1), store: Math.round(performance.now() - t2) });
     currentProjectId = id;
     record.id = id;
     return record;
   }
 
-  // the save button: saves on the phone, then sends the project to the
-  // cloud (the signed-in account) — the only time anything goes there. Each
-  // press is a version that can be opened again later
-  let lastBackupError = '';
-  async function backupToCloud() {
-    clearTimeout(saveTimer);
-    saveTimer = null;
-    const record = await doSave();
-    if (!record) return 'not-saved';
-    if (!(await cloudUser())) return 'signed-out';
-    if (!(await serverAvailable())) return 'offline';
-    try {
-      await saveToServer(record, { timeoutMs: 120000 });
-      return 'computer';
-    } catch (e) {
-      lastBackupError = String(e?.message || e);
-      dlog('backup-error', { msg: lastBackupError, stack: String(e?.stack || '').slice(0, 500) });
-      return 'failed';
-    }
-  }
-
-  // the save button: saves right now and says where it went
+  // the save button: saves right now (without waiting for the autosave)
   const saveToast = document.createElement('div');
   saveToast.className = 'save-toast';
   document.getElementById('app').appendChild(saveToast);
@@ -241,27 +208,27 @@ async function main() {
     }
     saveBtn.classList.add('busy');
     setIcon(saveBtn, 'loader-circle');
-    const result = await backupToCloud();
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    const saved = await doSave('button');
     saveBtn.classList.remove('busy');
-    if (result === 'computer') {
+    if (saved) {
       if (!saveTimer) saveBtn.classList.remove('unsaved');
       setIcon(saveBtn, 'check');
-      showSaveToast('Сохранено в облаке', 'ok');
+      showSaveToast('Сохранено в телефоне', 'ok');
     } else {
       setIcon(saveBtn, 'triangle-alert');
-      showSaveToast({
-        offline: 'Нет интернета — проект сохранён только в телефоне',
-        'signed-out': 'Войдите в аккаунт на экране проектов — пока проект сохранён только в телефоне',
-        failed: `Не удалось сохранить в облако (${lastBackupError}) — проект сохранён в телефоне`,
-        'not-saved': 'Не удалось сохранить',
-      }[result], 'warn');
+      showSaveToast('Не удалось сохранить', 'warn');
     }
     setTimeout(() => setIcon(saveBtn, 'save'), 2000);
   });
 
+  const openT0 = performance.now();
   if (choice.mode === 'open') {
-    // into memory: Safari drops the stored files on the next save
-    const unreadable = await detachBlobs(choice.project);
+    // a record from before pictures were stored apart: its pictures into
+    // memory — Safari drops the stored files when the record is saved over
+    const unreadable = choice.project.inlinePictures ? await detachBlobs(choice.project) : 0;
+    perf('open-read', openT0, { layers: choice.project.layers.length, frames: choice.project.layers.reduce((n, l) => n + l.frames.length, 0) });
     if (unreadable) dlog('unreadable-pictures', { n: unreadable });
     // pictures drawn at another scale than this version draws at
     for (const layer of choice.project.layers) {
@@ -316,11 +283,35 @@ async function main() {
     return {
       mode, tool, scale: +view.scale.toFixed(3), pan: [Math.round(view.panX), Math.round(view.panY)],
       resident: { n: r.frames, mb: Math.round(r.bytes / 1048576) },
+      preview: { n: r.previewFrames, mb: Math.round(r.previewBytes / 1048576), size: previewSizeNow() },
       histMb: Math.round(history.totalBytes() / 1048576), undo: history.undoStack.length,
       curTiles: cur ? cur.tiles.size : null,
       size,
     };
   });
+
+  setPerfContext(() => (playTimer ? 'play' : warp ? `warp-${mode}` : mode));
+
+  // how long until every visible layer's frame here is on screen (decoded):
+  // logged once it's so (or after 5 s) — a newer call replaces an older one
+  let seekWatch = 0;
+  function watchSeek(op, t0) {
+    cancelAnimationFrame(seekWatch);
+    const pending = () => layerManager.layers.filter(l => {
+      const f = l.visible && !l.ended ? l.currentFrame : null;
+      return f && !f.isBlank && !f.resident;
+    }).length;
+    const waiting = pending();
+    const check = () => {
+      const left = pending();
+      if (left && performance.now() - t0 < 5000) {
+        seekWatch = requestAnimationFrame(check);
+        return;
+      }
+      perf(op, t0, { waited: waiting, left });
+    };
+    seekWatch = requestAnimationFrame(check);
+  }
 
   const layersPanel = new LayersPanel(layerManager, layersListEl, {
     onChange: () => {
@@ -432,7 +423,9 @@ async function main() {
     },
     onScrub: t => {
       stopPlayback();
+      const t0 = performance.now();
       layerManager.setPlayhead(t);
+      watchSeek('seek', t0);
       timeline.updatePlayhead();
       for (const layer of layerManager.layers) layersPanel.refreshThumbnail(layer);
       renderOnionSkin();
@@ -498,6 +491,7 @@ async function main() {
   };
 
   function selectFrame(layer, frameIndex) {
+    const t0 = performance.now();
     layerManager.setActive(layer.id);
     let t = layer.start;
     for (let i = 0; i < frameIndex; i++) t += layer.frameDurationAt(i);
@@ -505,6 +499,8 @@ async function main() {
     layersPanel.render();
     timeline.render();
     renderOnionSkin();
+    perf('select-frame', t0);
+    watchSeek('select-frame-shown', t0);
   }
 
   const overlay = new SelectionOverlay(display);
@@ -515,10 +511,19 @@ async function main() {
   let tool = 'brush';
   let drawTool = 'brush'; // which of brush/eraser the combined button is on
   let guideErase = false; // the border tool erases borders instead
-  let color = '#111111';
-  let size = 8;
+  // the brush as it was left last time on this phone: both sizes, the colour
+  const BRUSH_KEY = 'artist-brush';
+  let savedBrush = {};
+  try {
+    savedBrush = JSON.parse(localStorage.getItem(BRUSH_KEY) || '{}') || {};
+  } catch {
+    // nothing remembered — the defaults
+  }
+  const validSize = v => (Number.isFinite(v) && v > 0 ? v : null);
+  let color = /^#[0-9a-f]{6}$/i.test(savedBrush.color) ? savedBrush.color : '#111111';
   // brush and eraser each keep their own size; the slider edits the one in use
-  const toolSizes = { brush: 8, eraser: 30 };
+  const toolSizes = { brush: validSize(savedBrush.brush) ?? 8, eraser: validSize(savedBrush.eraser) ?? 30 };
+  let size = toolSizes.brush;
   let strokeRenderer = null;
 
   const activePointers = new Map();
@@ -1874,7 +1879,11 @@ async function main() {
     strokeRenderer.fixedWidth = guide ? strokeSize : null;
     strokeRenderer.begin(docPointFromEvent(e), strokeSize);
     trackDrawRing(e);
+    strokeStats = { t0: performance.now(), moves: 0, sum: 0, max: 0 };
   }
+
+  // the stroke being drawn: how long its finger moves took to handle
+  let strokeStats = null;
 
   let strokeMadeFrame = false; // the stroke's touch created a frame (ensureFrameHere)
 
@@ -1898,6 +1907,7 @@ async function main() {
   }
 
   function finishDraw() {
+    const tc = performance.now();
     strokeMadeFrame = false; // a real stroke: the frame stays
     updateHoverRing(); // stroke over: back to just the mouse hover ring, if any
     strokeRenderer?.end();
@@ -1910,104 +1920,101 @@ async function main() {
       timeline.refreshThumbnail(layer, layer.currentFrameIndex);
     }
     updateHistoryButtons();
+    // ms: finishing it (undo record, thumbnails); dur: the finger on the glass
+    const st = strokeStats;
+    strokeStats = null;
+    if (st) perf('stroke', tc, { dur: Math.round(tc - st.t0), moves: st.moves, moveAvg: +(st.sum / (st.moves || 1)).toFixed(1), moveMax: Math.round(st.max), tool });
   }
 
-  // where the fill borders of all visible layers' current frames are, over
-  // area (layer pixels): a 1 per bordered pixel, or null if there are none
-  function guideWalls(area) {
-    let walls = null;
-    for (const l of layerManager.layers) {
-      const g = l.visible ? l.currentFrame?.guide : null;
-      if (!g?.resident || g.isBlank) continue;
-      const c = g.readRegion(area);
-      const d = c.getContext('2d').getImageData(0, 0, area.w, area.h).data;
-      releaseCanvas(c);
-      for (let i = 0, p = 3; p < d.length; i++, p += 4) {
-        if (d[p] > 40) {
-          walls ??= new Uint8Array(area.w * area.h);
-          walls[i] = 1;
-        }
-      }
-    }
-    return walls;
-  }
 
   // A fill works on a copy of the area around the tap: what's drawn on the
   // frame plus the camera (a fill in the open spreads to that edge, not
   // forever), at most a couple of camera sizes across.
-  function doFill(e) {
+  // a fill being worked out on the background thread: other touches wait
+  let fillBusy = false;
+
+  // The fill stays on the sheet (the camera — what's exported): its edges
+  // are a wall, whatever is drawn outside. The page only hands pictures of
+  // what's there to the background thread; finding the area, the borders
+  // and the painting happen there, and only the painted box comes back
+  async function doFill(e) {
     const layer = layerManager.activeLayer;
-    if (!layer) return;
-    ensureFrameHere(layer);
+    if (!layer || fillBusy) return;
     const p = docPointFromEvent(e);
     const dpr = layer.dpr || 1;
     const px = Math.floor(p.x * dpr);
     const py = Math.floor(p.y * dpr);
+    const area = { x: 0, y: 0, w: layer.pixelWidth, h: layer.pixelHeight };
+    if (px < 0 || py < 0 || px >= area.w || py >= area.h) return; // off the sheet
+    ensureFrameHere(layer);
     if (!history.begin(layer, layer.currentFrameIndex)) return;
     const frame = layer.currentFrame;
-
-    // the camera plus whatever is drawn (on any visible layer, borders too)
-    let area = { x: 0, y: 0, w: layer.pixelWidth, h: layer.pixelHeight };
-    for (const l of layerManager.layers) {
-      if (!l.visible) continue;
-      for (const f of [l.currentFrame, l.currentFrame?.guide]) {
-        const b = f?.bounds();
-        if (!b) continue;
-        const x0 = Math.min(area.x, b.x);
-        const y0 = Math.min(area.y, b.y);
-        area = { x: x0, y: y0, w: Math.max(area.x + area.w, b.x + b.w) - x0, h: Math.max(area.y + area.h, b.y + b.h) - y0 };
+    // until it's done no stroke, fill or undo may start (they'd take over
+    // the pending undo record)
+    fillBusy = true;
+    historyBusy = true;
+    let res = null;
+    try {
+      // what's on screen — every visible layer (but video ones, they're just
+      // reference) — and the fill borders; the paint goes onto this layer only
+      const region = frame.readRegion(area);
+      const seen = document.createElement('canvas');
+      seen.width = area.w;
+      seen.height = area.h;
+      const sctx = seen.getContext('2d');
+      let guides = null;
+      for (const l of layerManager.layers) {
+        if (!l.visible) continue;
+        if (l === layer) {
+          sctx.drawImage(region, 0, 0);
+        } else if (l.encoding !== 'jpeg' && l.currentFrame?.resident) {
+          const c = l.currentFrame.readRegion(area);
+          sctx.drawImage(c, 0, 0);
+          releaseCanvas(c);
+        }
+        const g = l.currentFrame?.guide;
+        if (g?.resident && !g.isBlank) {
+          if (!guides) {
+            guides = document.createElement('canvas');
+            guides.width = area.w;
+            guides.height = area.h;
+          }
+          const c = g.readRegion(area);
+          guides.getContext('2d').drawImage(c, 0, 0);
+          releaseCanvas(c);
+        }
       }
+      const [seenB, regionB, guidesB] = await Promise.all([
+        createImageBitmap(seen), createImageBitmap(region), guides ? createImageBitmap(guides) : null,
+      ]);
+      releaseCanvas(seen);
+      releaseCanvas(region);
+      if (guides) releaseCanvas(guides);
+      res = await compute('fillLayers', {
+        seen: seenB, region: regionB, guides: guidesB, width: area.w, height: area.h,
+        x: px - area.x, y: py - area.y, color: hexToRgba(color),
+        // creep under a border about half its width, so no seam is left
+        seep: Math.ceil((GUIDE_WIDTH * dpr) / 2) + 1,
+        // under the soft rim of the lines round the area: ~2 screen-sized
+        // pixels at the drawing's scale
+        grow: Math.max(1, Math.round(2 * dpr)),
+      }, guidesB ? [seenB, regionB, guidesB] : [seenB, regionB]);
+    } catch (err) {
+      dlog('fill-error', { msg: String(err?.message || err) });
+    } finally {
+      fillBusy = false;
+      historyBusy = false;
     }
-    const reach = Math.max(layer.pixelWidth, layer.pixelHeight);
-    area = intersectRect(area, { x: px - reach, y: py - reach, w: 2 * reach, h: 2 * reach });
-    if (!area || px < area.x || py < area.y || px >= area.x + area.w || py >= area.y + area.h) {
-      history.cancelPending();
-      return;
-    }
-
-    // the area to fill is found on what's on screen — every visible layer
-    // (but video ones, they're just reference) plus the fill borders; the
-    // paint goes onto this layer only
-    const region = frame.readRegion(area);
-    const seen = document.createElement('canvas');
-    seen.width = area.w;
-    seen.height = area.h;
-    const sctx = seen.getContext('2d');
-    for (const l of layerManager.layers) {
-      if (!l.visible || (l !== layer && l.encoding === 'jpeg')) continue;
-      if (l === layer) {
-        sctx.drawImage(region, 0, 0);
-      } else if (l.currentFrame?.resident) {
-        const c = l.currentFrame.readRegion(area);
-        sctx.drawImage(c, 0, 0);
-        releaseCanvas(c);
-      }
-    }
-    const walls = guideWalls(area);
-    // creep under a border about half its width, so no seam is left
-    const seep = walls ? Math.ceil((GUIDE_WIDTH * dpr) / 2) + 1 : 0;
-    const out = {};
-    const box = floodFill(sctx, area.w, area.h, px - area.x, py - area.y, hexToRgba(color), undefined, null, walls, seep, out);
-    releaseCanvas(seen);
-    if (box) {
-      // the filled pixels, painted onto this layer
-      const rctx = region.getContext('2d');
-      const img = rctx.getImageData(0, 0, area.w, area.h);
-      const [fr, fg, fb, fa] = hexToRgba(color);
-      const f = out.filled;
-      for (let i = 0, p = 0; i < f.length; i++, p += 4) {
-        if (!f[i]) continue;
-        img.data[p] = fr;
-        img.data[p + 1] = fg;
-        img.data[p + 2] = fb;
-        img.data[p + 3] = fa;
-      }
-      rctx.putImageData(img, 0, 0);
-    }
-    if (box) {
-      const changed = { x: area.x + box.minX, y: area.y + box.minY, w: box.maxX - box.minX + 1, h: box.maxY - box.minY + 1 };
+    if (res) {
+      const { box } = res;
+      const changed = { x: area.x + box.minX, y: area.y + box.minY, w: res.w, h: res.h };
+      const painted = document.createElement('canvas');
+      painted.width = res.w;
+      painted.height = res.h;
+      painted.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(res.data), res.w, res.h), 0, 0);
       history.touch(changed);
-      frame.writeRegion(changed, region, box.minX, box.minY);
+      frame.writeRegion(changed, painted);
+      releaseCanvas(painted);
       history.commit();
       layersPanel.refreshThumbnail(layer);
       timeline.refreshThumbnail(layer, layer.currentFrameIndex);
@@ -2015,7 +2022,6 @@ async function main() {
     } else {
       history.cancelPending();
     }
-    releaseCanvas(region);
   }
 
   function beginNav() {
@@ -2173,10 +2179,44 @@ async function main() {
     drawSelectionOutline();
   }
 
+  let playStats = null;
+
+  // the preview size for playback: a power of two near a tile's side as the
+  // screen shows it now (device pixels) — stretched at most 1.5× (a moving
+  // picture shows no difference); 0 (play full frames) when that's a whole
+  // tile anyway (zoomed in)
+  function previewSizeFor() {
+    const dpr = layerManager.layers.find(l => l.kind !== 'object')?.dpr || 1;
+    const need = (TILE / dpr) * view.scale * display.pixelRatio;
+    let size = TILE;
+    while (size / 2 >= need / 1.5 && size / 2 >= 64) size /= 2;
+    return size < TILE ? size : 0;
+  }
+
   function stopPlayback() {
     if (!playTimer) return;
     clearInterval(playTimer);
     playTimer = null;
+    // back to full frames: every layer's frame decoded again — its preview
+    // shown till then (Display) — and the previews dropped once they all are
+    const wasPreview = previewSizeNow();
+    setPreviewSize(0);
+    if (wasPreview) {
+      const loads = [];
+      for (const l of layerManager.layers) {
+        if (l.kind === 'object' || l.ended) continue;
+        l.setActiveFrame(l.currentFrameIndex);
+        if (!l.currentFrame.isBlank) loads.push(l.currentFrame.load(true));
+      }
+      Promise.allSettled(loads).then(() => {
+        if (playTimer) return; // playing again meanwhile
+        dropAllPreviews();
+        for (const l of layerManager.layers) l.previewShown = null;
+        display.invalidate();
+      });
+    }
+    if (playStats) perf('play', playStats.t0, { ticks: playStats.ticks, expected: Math.round((performance.now() - playStats.t0) / (1000 / 12)) });
+    playStats = null;
     layerManager.playing = false;
     setIcon(playBtn, 'play');
     // every layer was already kept in sync each tick, so nothing to resync here
@@ -2185,6 +2225,8 @@ async function main() {
   }
 
   // --- initial UI state ---
+  // an opened project: how long until its frames are on screen
+  if (choice.mode === 'open') watchSeek('open-shown', openT0);
   // timeline must be rendered first so the frame strip has its real height
   // before we measure canvasWrap for fitView() — otherwise the view is fit
   // to a too-tall canvas and drawing coordinates end up offset.
@@ -2225,6 +2267,10 @@ async function main() {
     if (!file) return;
     stopPlayback();
     if (floatingFragment) clearSelection();
+    // (fetched the first time a video is imported)
+    const [{ openVideo, extractFrames }, { openVideoImportDialog, showVideoImportProgress, hideVideoImportDialog }] = await Promise.all([
+      import('./VideoImport.js'), import('./VideoImportDialog.js'),
+    ]);
     // the clip starts on the frame you're on
     const at = layerManager.playhead;
 
@@ -2261,6 +2307,7 @@ async function main() {
       const ref = layerManager.activeLayer ?? layerManager.layers[0];
       const progress = showVideoImportProgress();
       let frames;
+      const ti = performance.now();
       try {
         frames = await extractFrames(opened, {
           width: ref.pixelWidth,
@@ -2279,6 +2326,7 @@ async function main() {
         progress.close();
       }
       if (!frames?.length) return;
+      perf('video-import', ti, { frames: frames.length });
 
       const previousActive = layerManager.activeLayer;
       const layer = layerManager.addLayer('Видео', { encoding, atBottom: true });
@@ -2376,7 +2424,7 @@ async function main() {
 
   homeBtn.addEventListener('click', async () => {
     clearTimeout(saveTimer);
-    await doSave();
+    await doSave('home');
     location.reload();
   });
 
@@ -2431,18 +2479,38 @@ async function main() {
   polyBarEl.addEventListener('pointerdown', e => e.stopPropagation());
   colorPicker.addEventListener('input', e => {
     color = e.target.value;
+    rememberBrush();
     if (polyPoints.length) drawSelectionOutline(); // the line being placed shows it
   });
-  function setSize(next) {
-    size = Math.max(Number(sizeSlider.min), Math.min(Number(sizeSlider.max), next));
-    toolSizes[drawTool] = size;
+
+  function rememberBrush() {
+    try {
+      localStorage.setItem(BRUSH_KEY, JSON.stringify({ brush: toolSizes.brush, eraser: toolSizes.eraser, color }));
+    } catch {
+      // not remembered — still applies now
+    }
+  }
+
+  // the size controls showing `size`
+  function showSize() {
     sizeSlider.value = String(size);
     sizeLabel.textContent = String(size);
     sizeDownBtn.disabled = size <= Number(sizeSlider.min);
     sizeUpBtn.disabled = size >= Number(sizeSlider.max);
+  }
+
+  function setSize(next) {
+    size = Math.max(Number(sizeSlider.min), Math.min(Number(sizeSlider.max), next));
+    toolSizes[drawTool] = size;
+    showSize();
+    rememberBrush();
     flashBrushRing();
     if (polyPoints.length) drawSelectionOutline();
   }
+  // as remembered (within what the slider allows)
+  size = Math.max(Number(sizeSlider.min), Math.min(Number(sizeSlider.max), size));
+  showSize();
+  colorPicker.value = color;
   sizeSlider.addEventListener('input', e => setSize(Number(e.target.value)));
   sizeDownBtn.addEventListener('click', () => setSize(size - 1));
   sizeUpBtn.addEventListener('click', () => setSize(size + 1));
@@ -2453,15 +2521,37 @@ async function main() {
       return;
     }
     setIcon(playBtn, 'pause');
+    // frames shown from previews the size of the screen (Frame.js) — the
+    // frames ahead then fit in a few times less memory
+    setPreviewSize(previewSizeFor());
     layerManager.playing = true;
+    for (const l of layerManager.layers) if (l.kind !== 'object') l.syncToTime(layerManager.playhead);
+    // once the previews are showing, the full frames go (they come back on stop)
+    if (previewSizeNow()) {
+      setTimeout(() => {
+        if (playTimer && previewSizeNow()) releaseFullFrames();
+      }, 1500);
+    }
     editMotionBtn.style.display = 'none';
     display.invalidate(); // no onion skin while playing
 
+    playStats = { t0: performance.now(), last: performance.now(), ticks: 0 };
     playTimer = setInterval(() => {
+      const tt = performance.now();
+      // how late the tick came (should be every 83 ms)
+      perfAdd('play-gap', tt - playStats.last);
+      playStats.last = tt;
+      playStats.ticks++;
       // loops at the animation's end (frames past it don't play)
       const next = layerManager.playhead + 1;
       layerManager.setPlayhead(next >= layerManager.totalDuration ? 0 : next);
       timeline.updatePlayhead();
+      perfAdd('play-tick', performance.now() - tt);
+      // layers whose frame isn't decoded yet: shown late / stale this tick
+      perfAdd('play-miss', layerManager.layers.filter(l => {
+        const f = l.visible && !l.ended ? l.currentFrame : null;
+        return f && !f.isBlank && !(previewSizeNow() ? f.previewReady : f.resident);
+      }).length);
     }, 1000 / 12);
     updateObjectBar(); // (no object guides while playing)
   });
@@ -2715,8 +2805,10 @@ async function main() {
     if (historyBusy) return;
     historyBusy = true;
     flashBtn(btn);
+    const t0 = performance.now();
     try {
       await action();
+      perf(btn === undoBtn ? 'undo' : 'redo', t0);
     } catch (e) {
       console.error(e);
     } finally {
@@ -2816,19 +2908,51 @@ async function main() {
     drawSelectionOutline();
   }
 
+  // ✓: the same, the pixels worked out on the background thread — the
+  // page keeps responding meanwhile (the frame is locked till it's done)
+  let warpBusy = false;
+  async function applyWarpInBackground() {
+    if (warpBusy) return;
+    const t0 = performance.now();
+    const quad = warp;
+    const dpr = floatingLayer.dpr || 1;
+    const src = floatingFragment.canvas;
+    const data = src.getContext('2d').getImageData(0, 0, src.width, src.height).data.buffer;
+    warpBusy = true;
+    deselectSelBtn.disabled = true;
+    cancelSelBtn.disabled = true;
+    let r = null;
+    try {
+      r = await compute('warp', { data, sw: src.width, sh: src.height, quad: quad.map(p => ({ x: p.x * dpr, y: p.y * dpr })) }, [data]);
+    } catch (err) {
+      dlog('warp-error', { msg: String(err?.message || err) });
+    } finally {
+      warpBusy = false;
+    }
+    // (✕ meanwhile, or the piece dropped: nothing to apply it to)
+    if (!r || warp !== quad) {
+      updateSelectionBar();
+      return;
+    }
+    applyWarp(pixelsToCanvas({ ...r, data: new Uint8ClampedArray(r.data) }), t0);
+  }
+
   // the piece redrawn onto the frame's shape: a new picture, unturned and
-  // unscaled, where the frame is — its outline bent along with it
-  function applyWarp() {
+  // unscaled, where the frame is — its outline bent along with it.
+  // out: the picture already made (applyWarpInBackground); without it, it's
+  // made right here (the piece dropped mid-transform must land at once)
+  function applyWarp(out = null, t0 = performance.now()) {
     const quad = warp;
     const dpr = floatingLayer.dpr || 1;
     const frag = floatingFragment;
-    const out = warpCanvas(frag.canvas, quad.map(p => ({ x: p.x * dpr, y: p.y * dpr })));
+    out ??= warpCanvas(frag.canvas, quad.map(p => ({ x: p.x * dpr, y: p.y * dpr })));
     if (selection?.outline) {
       const m = squareToQuad(quad);
       const left = frag.x / dpr, top = frag.y / dpr, w = frag.w / dpr, h = frag.h / dpr;
       selection.outline = selection.outline.map(path => path.map(p => m.map((p.x - left) / w, (p.y - top) / h)));
     }
     floatingFragment = { canvas: out.canvas, x: out.x, y: out.y, w: out.canvas.width, h: out.canvas.height };
+    perf('warp-apply', t0, { src: [frag.w, frag.h], out: [out.canvas.width, out.canvas.height] });
     floatingOffset = { x: 0, y: 0 };
     floatingScale = 1;
     floatingRotation = 0;
@@ -2853,6 +2977,7 @@ async function main() {
   // a corner, else a side's middle, within reach of the finger; else the
   // inside moves the whole frame; else nothing
   function beginWarpGrab(e, docPt) {
+    if (warpBusy) return; // ✓ being worked out: the frame stays as it is
     const reach = 26 / view.scale;
     const near = p => Math.hypot(p.x - docPt.x, p.y - docPt.y);
     let kind = null, index = -1, best = reach;
@@ -3438,6 +3563,10 @@ async function main() {
     stopPlayback();
     const choice = await openExportDialog();
     if (!choice) return;
+    // (fetched the first time something is exported)
+    const [{ exportCurrentFramePNG, exportAnimationMp4, shareOrDownload, isMp4ExportSupported }, { exportProjectBackup }] = await Promise.all([
+      import('./VideoExport.js'), import('./ProjectBackup.js'),
+    ]);
 
     if (choice === 'png' || choice === 'png-transparent') {
       showExportProgress('Сохранение…');
@@ -3474,9 +3603,11 @@ async function main() {
     }
     showExportProgress('Кодирование… 0%');
     try {
+      const te = performance.now();
       const blob = await exportAnimationMp4(layerManager, {
         onProgress: (current, total) => updateExportProgress(current, total),
       });
+      perf('export-mp4', te, { ticks: layerManager.totalDuration, mb: +(blob.size / 1048576).toFixed(1) });
       hideExportDialog();
       await shareOrDownload(blob, `artist-animation-${Date.now()}.mp4`);
     } catch (e) {
@@ -3518,7 +3649,7 @@ async function main() {
 
   deselectSelBtn.addEventListener('click', () => {
     if (warp) {
-      applyWarp();
+      applyWarpInBackground();
       return;
     }
     if (floatingFragment) clearSelection();
@@ -3588,6 +3719,7 @@ async function main() {
     const hex = sampleColorAt(view.screenToDocument(clientX, clientY, viewportCenter()));
     color = hex;
     colorPicker.value = hex;
+    rememberBrush();
     // the picked colour, shown just above the finger for a moment
     const r = canvasWrap.getBoundingClientRect();
     pickBadge.style.left = `${clientX - r.left}px`;
@@ -3618,7 +3750,10 @@ async function main() {
     canvasWrap.setPointerCapture(e.pointerId);
     dlog('down', { n: activePointers.size, type: e.pointerType, tool, mode });
 
-    if (activePointers.size === 1 && mode === 'idle' && activeObject()) {
+    // (a fill still being worked out: this touch waits its turn — dropped)
+    if (activePointers.size === 1 && fillBusy) {
+      // nothing
+    } else if (activePointers.size === 1 && mode === 'idle' && activeObject()) {
       // an object layer: the brush / eraser draw on it; otherwise a finger
       // on it moves it (a key here)
       if (tool === 'brush' || tool === 'eraser') beginObjectDraw(e);
@@ -3691,9 +3826,17 @@ async function main() {
     if (mode === 'draw' && e.pointerId === drawPointerId && strokeRenderer) {
       // every sample since the last event, not just the latest — a fast
       // stroke otherwise loses most of its shape between frames
+      const tm = performance.now();
       const samples = e.getCoalescedEvents?.() ?? [];
       for (const ev of samples.length ? samples : [e]) strokeRenderer.extend(docPointFromEvent(ev), size);
       trackDrawRing(e);
+      const ms = performance.now() - tm;
+      perfAdd('draw-move', ms);
+      if (strokeStats) {
+        strokeStats.moves++;
+        strokeStats.sum += ms;
+        strokeStats.max = Math.max(strokeStats.max, ms);
+      }
     } else if (mode === 'lasso' && e.pointerId === lassoPointerId) {
       const docPt = docPointFromEvent(e);
       lassoPoints.push(docPt);
@@ -3734,7 +3877,8 @@ async function main() {
       finishDraw();
       mode = 'idle';
     } else if (mode === 'fillPending' && e.pointerId === fillPointerId) {
-      doFill(fillDownPoint);
+      const tf = performance.now();
+      Promise.resolve(doFill(fillDownPoint)).finally(() => perf('fill', tf));
       fillPointerId = null;
       fillDownPoint = null;
       mode = 'idle';
@@ -3829,5 +3973,3 @@ async function main() {
     new ResizeObserver(() => refreshViewportCenter()).observe(canvasWrap);
   }
 }
-
-main();

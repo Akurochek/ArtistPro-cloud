@@ -7,7 +7,8 @@
 // on screen, and with an unbounded drawing area that ran the phone out of
 // memory while zooming. Here the cost is the screen, whatever the zoom.
 
-import { TILE, setInvalidate } from './Frame.js';
+import { TILE, setInvalidate, previewSizeNow } from './Frame.js';
+import { perfAdd } from './DebugLog.js';
 import { drawImageCover } from './LayerManager.js';
 
 const OUTSIDE_VEIL = 'rgba(20, 20, 20, 0.45)';
@@ -115,6 +116,43 @@ export class Display {
     }
   }
 
+  // a frame's previews (playing) inside the visible box — each a whole tile
+  _drawPreview(ctx, layer, frame, vis) {
+    const dpr = layer.dpr;
+    const t0x = Math.floor((vis.x0 * dpr) / TILE);
+    const t0y = Math.floor((vis.y0 * dpr) / TILE);
+    const t1x = Math.floor((vis.x1 * dpr) / TILE);
+    const t1y = Math.floor((vis.y1 * dpr) / TILE);
+    const size = TILE / dpr;
+    const pad = 0.5 / this.view.scale;
+    for (const t of frame.preview.tiles) {
+      if (!t.canvas.width || t.tx < t0x || t.tx > t1x || t.ty < t0y || t.ty > t1y) continue;
+      ctx.drawImage(t.canvas, t.tx * size, t.ty * size, size + pad, size + pad);
+    }
+  }
+
+  // playing from previews: the current frame's, else the last one ready
+  // (late by a tick rather than blank); nothing past the layer's end or on
+  // an empty frame (a gap) — that's meant to be empty, not the last picture
+  _drawLayerPreview(ctx, layer, vis, tint) {
+    const f = layer.currentFrame;
+    if (layer.ended || !f || f.isBlank) {
+      layer.previewShown = null;
+      return;
+    }
+    if (f?.previewReady) {
+      layer.previewShown = f;
+      f.markPreviewShown();
+    }
+    const shown = layer.previewShown?.previewReady ? layer.previewShown : null;
+    if (!shown) {
+      // no preview yet at all: the full frame, if it's still decoded
+      if (layer.shownFrame?.resident) this._drawLayer(ctx, layer, layer.shownFrame, vis, layer.opacity, tint);
+      return;
+    }
+    this._paint(ctx, layer.opacity, tint, layer.encoding === 'jpeg', c => this._drawPreview(c, layer, shown, vis));
+  }
+
   // tint: draw the frame's shapes in this one color (onion skin)
   _drawLayer(ctx, layer, frame, vis, alpha, tint = null) {
     if (!frame?.resident) return;
@@ -172,6 +210,12 @@ export class Display {
   }
 
   renderNow() {
+    const t0 = performance.now();
+    this._render();
+    perfAdd('render', performance.now() - t0);
+  }
+
+  _render() {
     cancelAnimationFrame(this._raf);
     this._raf = 0;
     const ctx = this.ctx;
@@ -204,7 +248,15 @@ export class Display {
         this._drawObject(ctx, layer, layer === lm.activeLayer, lm.tintOf(layer));
         continue;
       }
-      this._drawLayer(ctx, layer, layer.shownFrame, vis, layer.opacity, lm.tintOf(layer));
+      if (previewSizeNow()) {
+        this._drawLayerPreview(ctx, layer, vis, lm.tintOf(layer));
+      } else if (!layer.shownFrame?.resident && layer.previewShown?.preview && !layer.ended) {
+        // just stopped: the full frame still decoding — its last preview meanwhile
+        const p = layer.previewShown;
+        this._paint(ctx, layer.opacity, lm.tintOf(layer), layer.encoding === 'jpeg', c => this._drawPreview(c, layer, p, vis));
+      } else {
+        this._drawLayer(ctx, layer, layer.shownFrame, vis, layer.opacity, lm.tintOf(layer));
+      }
     }
 
     // onion skin: the selected layer's neighbouring frames only (with
