@@ -79,6 +79,8 @@ export class Timeline {
     this._caught = false; // this touch stopped a flung timeline
     this._makeEndMarker();
     this._makeStartMarker();
+    this._makeSlot();
+    this._wireEmptyTaps();
     this._wireRuler();
     this._wireSwipe();
     this._makeScrollbar();
@@ -132,6 +134,7 @@ export class Timeline {
   updatePlayhead() {
     const x = this.layerManager.playhead * this.pxPerTick;
     this.playheadEl.style.transform = `translateX(${x}px)`;
+    this._placeSlot();
     const active = this.layerManager.activeLayer;
     const t = this.layerManager.playhead;
     for (const layer of this.layerManager.layers) {
@@ -377,6 +380,49 @@ export class Timeline {
     this.beforeStart.style.width = `${x}px`;
     this.startKnob.classList.toggle('auto', !start);
     this.startLine.classList.toggle('auto', !start);
+  }
+
+  // An empty place picked on the track (no frame of the selected layer
+  // under the playhead): outlined, so it reads as chosen — drawing there
+  // makes a frame on it
+  _makeSlot() {
+    this.slotEl = document.createElement('div');
+    this.slotEl.className = 'tl-slot';
+    this.innerEl.appendChild(this.slotEl);
+  }
+
+  _placeSlot() {
+    const layer = this.layerManager.activeLayer;
+    const row = layer?._tlRow;
+    const empty = row && layer.kind !== 'object' && (layer.ended || (layer.currentFrame?.gap && layer.currentFrame.isBlank));
+    this.slotEl.style.display = empty ? '' : 'none';
+    if (!empty) return;
+    // (inset like a frame's card)
+    this.slotEl.style.left = `${this.layerManager.playhead * this.pxPerTick + 2}px`;
+    this.slotEl.style.width = `${this.pxPerTick - 4}px`;
+    this.slotEl.style.top = `${row.offsetTop + 5}px`;
+    this.slotEl.style.height = `${row.offsetHeight - 10}px`;
+  }
+
+  // a tap on the track where there's no frame (past the last one, a gap,
+  // before the layer starts): the playhead goes to that tick
+  _wireEmptyTaps() {
+    let down = null;
+    this.innerEl.addEventListener('pointerdown', e => {
+      const t = e.target;
+      down = !this._caught && (t.classList.contains('track-row') || t.classList.contains('tl-lead'))
+        ? { id: e.pointerId, x: e.clientX, y: e.clientY }
+        : null;
+    });
+    this.innerEl.addEventListener('pointerup', e => {
+      if (!down || e.pointerId !== down.id) return;
+      const moved = Math.hypot(e.clientX - down.x, e.clientY - down.y) > DRAG_THRESHOLD;
+      down = null;
+      if (moved) return; // a swipe of the strip
+      const tick = Math.max(0, Math.floor((e.clientX - this.innerEl.getBoundingClientRect().left) / this.pxPerTick));
+      this.onScrub(tick);
+    });
+    this.innerEl.addEventListener('pointercancel', () => { down = null; });
   }
 
   // the playhead's tick scrolled into view (opening a project where it was left)

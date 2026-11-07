@@ -207,9 +207,10 @@ export class LayerManager {
     invalidateDisplay();
   }
 
+  // any tick from 0 on — past every layer's end too (an empty place,
+  // where drawing makes a frame); playback does its own looping
   setPlayhead(t) {
-    const total = this.timelineLength;
-    this.playhead = total > 0 ? ((t % total) + total) % total : 0;
+    this.playhead = Math.max(0, Math.round(t) || 0);
     for (const layer of this.layers) {
       layer.syncToTime(this.playhead);
       layer.prefetch(this.playing, this.onion);
