@@ -169,6 +169,7 @@ export async function startEditor(choice) {
       docWidth, docHeight, activeLayerIndex, layers, thumbnail,
       playhead: layerManager.playhead,
       endTime: layerManager.endTime,
+      startTime: layerManager.startTime,
       backgroundMode: layerManager.backgroundMode,
       backgroundColor: layerManager.backgroundColor,
       backgroundImageBlob: layerManager.backgroundMode === 'image' ? layerManager.backgroundImageBlob : null,
@@ -234,6 +235,7 @@ export async function startEditor(choice) {
     }
     restoreLayers(layerManager, choice.project.layers);
     layerManager.endTime = choice.project.endTime ?? null;
+    layerManager.startTime = choice.project.startTime ?? null;
     layerManager.setPlayhead(choice.project.playhead ?? 0);
     if (choice.project.backgroundMode === 'image' && choice.project.backgroundImageBlob) {
       await layerManager.setBackgroundImage(choice.project.backgroundImageBlob);
@@ -2236,6 +2238,8 @@ export async function startEditor(choice) {
   // before we measure canvasWrap for fitView() — otherwise the view is fit
   // to a too-tall canvas and drawing coordinates end up offset.
   timeline.render();
+  // an opened project: the strip shows the frame it was left on
+  requestAnimationFrame(() => timeline.revealPlayhead());
   fitView();
   updateHistoryButtons();
   updateSelectionBar();
@@ -2526,6 +2530,11 @@ export async function startEditor(choice) {
       return;
     }
     setIcon(playBtn, 'pause');
+    // outside the animation (before its start, past its end): from its start
+    if (layerManager.playhead < layerManager.firstTick || layerManager.playhead >= layerManager.totalDuration) {
+      layerManager.setPlayhead(layerManager.firstTick);
+      timeline.updatePlayhead();
+    }
     // frames shown from previews the size of the screen (Frame.js) — the
     // frames ahead then fit in a few times less memory
     setPreviewSize(previewSizeFor());
@@ -2549,7 +2558,9 @@ export async function startEditor(choice) {
       playStats.ticks++;
       // loops at the animation's end (frames past it don't play)
       const next = layerManager.playhead + 1;
-      layerManager.setPlayhead(next >= layerManager.totalDuration ? 0 : next);
+      // from the start to the end, round and round (frames outside don't play)
+      const first = layerManager.firstTick;
+      layerManager.setPlayhead(next >= layerManager.totalDuration || next < first ? first : next);
       timeline.updatePlayhead();
       perfAdd('play-tick', performance.now() - tt);
       // layers whose frame isn't decoded yet: shown late / stale this tick

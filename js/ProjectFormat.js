@@ -136,6 +136,8 @@ export async function recordToDisk(record) {
     // where the animation ends, in ticks (null: where the longest visible
     // layer ends)
     end: record.endTime ?? null,
+    // where it starts (null: at 0)
+    start: record.startTime ?? null,
     activeLayerIndex: record.activeLayerIndex ?? 0,
     background: {
       mode: record.backgroundMode || 'color',
@@ -197,6 +199,7 @@ export async function diskToRecord(json, getFile) {
     thumbnail: json.thumbnail ? await get(json.thumbnail).catch(() => null) : null,
     playhead: json.playhead ?? 0,
     endTime: json.end ?? null,
+    startTime: json.start ?? null,
     backgroundMode: json.background?.mode || 'color',
     backgroundColor: json.background?.color || '#ffffff',
     backgroundImageBlob: json.background?.image ? await get(json.background.image) : null,

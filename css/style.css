@@ -625,6 +625,58 @@ html, body {
   z-index: 200;
 }
 
+/* the start of the animation: frames before it are dimmed (they don't play) */
+.tl-before-start {
+  position: absolute;
+  top: 21px;
+  bottom: 0;
+  left: 0;
+  background: rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.tl-start-line {
+  position: absolute;
+  left: -1px;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: #3ecf6e;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.tl-start-line.auto {
+  background: rgba(62, 207, 110, 0.35);
+}
+
+.tl-start-knob {
+  position: absolute;
+  top: 0;
+  width: 28px;
+  height: 20px;
+  margin-left: -14px;
+  z-index: 4;
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+.tl-start-knob::after {
+  content: '';
+  position: absolute;
+  left: 7px;
+  top: 1px;
+  width: 14px;
+  height: 17px;
+  border-radius: 3px 3px 7px 7px;
+  background: #3ecf6e;
+}
+
+.tl-start-knob.auto::after {
+  background: #2c8a4c;
+}
+
 /* the end of the animation: frames past it are dimmed (they don't play) */
 .tl-after-end {
   position: absolute;

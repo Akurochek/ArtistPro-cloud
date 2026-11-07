@@ -147,7 +147,9 @@ export async function exportAnimationMp4(layerManager, { onProgress } = {}) {
 
   const width = alignTo16(layerManager.activeLayer.pixelWidth);
   const height = alignTo16(layerManager.activeLayer.pixelHeight);
-  const totalTicks = layerManager.totalDuration;
+  // from the animation's start to its end
+  const firstTick = layerManager.firstTick;
+  const totalTicks = layerManager.totalDuration - firstTick;
 
   const config = await pickCodecConfig(width, height);
   if (!config) {
@@ -208,7 +210,7 @@ export async function exportAnimationMp4(layerManager, { onProgress } = {}) {
     for (let t = 0; t < totalTicks; t++) {
       if (encodeError) throw encodeError;
 
-      await compositeAt(layerManager, t, ctx, width, height, sources);
+      await compositeAt(layerManager, firstTick + t, ctx, width, height, sources);
 
       if (encoder.encodeQueueSize > 4) {
         await new Promise(resolve => encoder.addEventListener('dequeue', resolve, { once: true }));

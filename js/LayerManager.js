@@ -24,6 +24,9 @@ export class LayerManager {
     // where the animation ends (ticks), set by the end marker on the
     // timeline; null: where the longest visible layer ends
     this.endTime = null;
+    // where the animation starts, in ticks (null: at 0) — frames before it
+    // don't play or export
+    this.startTime = null;
     this.backgroundColor = '#ffffff';
     this.backgroundMode = 'color'; // 'color' | 'image'
     this.backgroundImageBlob = null;
@@ -98,6 +101,11 @@ export class LayerManager {
   // how long the animation is: what plays (and loops) and what's exported
   get totalDuration() {
     return this.endTime ?? this.autoDuration;
+  }
+
+  // the first tick that plays / exports (always before the end)
+  get firstTick() {
+    return Math.max(0, Math.min(this.startTime ?? 0, this.totalDuration - 1));
   }
 
   // what the timeline spans: the animation, and any frames past its end

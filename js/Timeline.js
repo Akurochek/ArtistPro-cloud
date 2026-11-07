@@ -78,6 +78,7 @@ export class Timeline {
     this._flingRaf = 0;
     this._caught = false; // this touch stopped a flung timeline
     this._makeEndMarker();
+    this._makeStartMarker();
     this._wireRuler();
     this._wireSwipe();
     this._makeScrollbar();
@@ -260,7 +261,9 @@ export class Timeline {
       this.rulerEl.appendChild(mark);
     }
     this.rulerEl.appendChild(this.endKnob);
+    this.rulerEl.appendChild(this.startKnob);
     this._placeEnd(this.layerManager.totalDuration);
+    this._placeStart(this.layerManager.firstTick);
   }
 
   // The end of the animation: a line down the tracks, with a knob on the
@@ -314,6 +317,76 @@ export class Timeline {
       this.endKnob.addEventListener('pointerup', onUp);
       this.endKnob.addEventListener('pointercancel', onUp);
     });
+  }
+
+  // The start of the animation: like the end — a line, a knob on the ruler
+  // to pull, the tracks before it dimmed. At 0 unless moved (dropped back
+  // at 0 it's unset again); never at or past the end.
+  _makeStartMarker() {
+    this.startLine = document.createElement('div');
+    this.startLine.className = 'tl-start-line';
+    this.beforeStart = document.createElement('div');
+    this.beforeStart.className = 'tl-before-start';
+    this.innerEl.appendChild(this.beforeStart);
+    this.innerEl.appendChild(this.startLine);
+    this.startKnob = document.createElement('div');
+    this.startKnob.className = 'tl-start-knob';
+    this.startKnob.title = 'Начало анимации — потяните';
+
+    this.startKnob.addEventListener('pointerdown', e => {
+      e.stopPropagation(); // not a scrub
+      e.preventDefault();
+      this.startKnob.setPointerCapture(e.pointerId);
+      const lm = this.layerManager;
+      const tip = document.createElement('div');
+      tip.className = 'tl-resize-tip';
+      document.body.appendChild(tip);
+      const tickAt = x => Math.max(0, Math.min(lm.totalDuration - 1, Math.round((x - this.innerEl.getBoundingClientRect().left) / this.pxPerTick)));
+      let start = lm.firstTick;
+      const show = () => {
+        this._placeStart(start);
+        tip.textContent = start ? `Начало: ${start}` : 'Начало: с самого начала';
+        const r = this.startKnob.getBoundingClientRect();
+        tip.style.left = `${r.left + r.width / 2}px`;
+        tip.style.top = `${r.top}px`;
+      };
+      show();
+      const onMove = ev => {
+        start = tickAt(ev.clientX);
+        show();
+      };
+      const onUp = () => {
+        this.startKnob.removeEventListener('pointermove', onMove);
+        this.startKnob.removeEventListener('pointerup', onUp);
+        this.startKnob.removeEventListener('pointercancel', onUp);
+        tip.remove();
+        lm.startTime = start || null;
+        this.onEndChange();
+        this.render();
+      };
+      this.startKnob.addEventListener('pointermove', onMove);
+      this.startKnob.addEventListener('pointerup', onUp);
+      this.startKnob.addEventListener('pointercancel', onUp);
+    });
+  }
+
+  _placeStart(start) {
+    const x = start * this.pxPerTick;
+    this.startLine.style.transform = `translateX(${x}px)`;
+    this.startKnob.style.left = `${x}px`;
+    this.beforeStart.style.width = `${x}px`;
+    this.startKnob.classList.toggle('auto', !start);
+    this.startLine.classList.toggle('auto', !start);
+  }
+
+  // the playhead's tick scrolled into view (opening a project where it was left)
+  revealPlayhead() {
+    const el = this.scrollEl;
+    if (!el.clientWidth) return;
+    const x = this.layerManager.playhead * this.pxPerTick;
+    if (x >= el.scrollLeft && x + this.pxPerTick <= el.scrollLeft + el.clientWidth) return;
+    el.scrollLeft = Math.max(0, x - el.clientWidth / 3);
+    this._updateScrollbar();
   }
 
   _placeEnd(end, auto = this.layerManager.endTime == null) {
