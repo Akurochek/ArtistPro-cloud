@@ -283,6 +283,14 @@
       addEventListener('orientationchange', function () { setTimeout(update, 300); });
     })();
   </script>
+  <script>
+    // Safari ignores user-scalable=no: a pinch on the bars zoomed the whole
+    // page and pushed the interface off the sides. The app zooms its own
+    // canvas; the page itself never
+    for (const type of ['gesturestart', 'gesturechange', 'gestureend']) {
+      document.addEventListener(type, e => e.preventDefault(), { passive: false });
+    }
+  </script>
   <script type="module" src="js/app.js"></script>
   <script>
     if ('serviceWorker' in navigator) {

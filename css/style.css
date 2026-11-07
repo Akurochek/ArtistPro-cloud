@@ -1554,3 +1554,233 @@ svg.icon {
   text-decoration: underline dotted;
   text-underline-offset: 3px;
 }
+
+/* ---- the bottom panel, pared down (over the rules above): icons with no
+   tiles behind them, a thin slider, a quiet ruler, slim markers ---- */
+#timelineBar {
+  background: #161616;
+  border-top: 1px solid #262626;
+}
+
+#timelineBar .icon-btn {
+  background: transparent;
+  color: #cfcfcf;
+}
+
+#timelineBar .icon-btn:active {
+  background: #2a2a2a;
+}
+
+/* switched on: the icon in the accent colour, nothing else */
+#timelineBar .icon-btn.active {
+  background: transparent;
+  color: #6b98ff;
+}
+
+#timelineBar .icon-btn.small {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+}
+
+#timelineBar .icon-btn.small svg.icon {
+  width: 19px;
+  height: 19px;
+}
+
+#timelineBar .sep {
+  background: #2a2a2a;
+  margin: 8px 2px;
+}
+
+#timelineBar .frame-indicator {
+  color: #6f6f6f;
+  font-size: 11px;
+}
+
+.brush-size-row {
+  padding: 8px 12px 0;
+  gap: 10px;
+}
+
+#sizeLabel {
+  color: #8a8a8a;
+  font-size: 12px;
+}
+
+#timelineBar .icon-btn.round {
+  width: 28px;
+  height: 28px;
+  color: #9a9a9a;
+}
+
+#timelineBar .icon-btn.round svg.icon {
+  width: 16px;
+  height: 16px;
+}
+
+#sizeSlider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 24px;
+  background: transparent;
+}
+
+#sizeSlider::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 2px;
+  background: #3a3a3a;
+}
+
+#sizeSlider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 18px;
+  height: 18px;
+  margin-top: -7.5px;
+  border-radius: 50%;
+  background: #ececec;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+}
+
+#sizeSlider::-moz-range-track {
+  height: 3px;
+  border-radius: 2px;
+  background: #3a3a3a;
+}
+
+#sizeSlider::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 50%;
+  background: #ececec;
+}
+
+/* the ruler: short ticks and dim numbers */
+#timelineBar .time-ruler {
+  background: #161616;
+  border-bottom: none;
+}
+
+#timelineBar .tick-mark {
+  border-left: none;
+  color: #5c5c5c;
+}
+
+#timelineBar .tick-mark::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 1px;
+  height: 5px;
+  background: #383838;
+}
+
+/* the layer's name: plain light text (a tap opens the layers) */
+#timelineBar .track-labels {
+  border-right: 1px solid #222;
+}
+
+#timelineBar .track-label {
+  border-bottom: none;
+}
+
+#timelineBar .track-label.active {
+  background: transparent;
+}
+
+#timelineBar .track-label-menu .track-label-name {
+  color: #e2e2e2;
+  text-decoration: none;
+}
+
+#timelineBar .track-eye {
+  color: #6f6f6f;
+}
+
+/* frames: thin edges; the selected one outlined in the accent colour */
+#timelineBar .track-row {
+  border-bottom: none;
+}
+
+#timelineBar .tl-frame-cell {
+  border-right: none;
+}
+
+#timelineBar .tl-strip {
+  inset: 5px 2px;
+  border-radius: 5px;
+  box-shadow: none;
+}
+
+#timelineBar .tl-ticks {
+  inset: 5px 2px;
+  border-radius: 5px;
+}
+
+#timelineBar .track-row.active-layer .tl-frame-cell.active .tl-strip,
+#timelineBar .tl-frame-cell.resizing .tl-strip {
+  box-shadow: inset 0 0 0 2px #6b98ff;
+}
+
+#timelineBar .tl-resize-grip {
+  top: 5px;
+  bottom: 5px;
+  right: 2px;
+  width: 6px;
+  border-radius: 0 5px 5px 0;
+  background: #6b98ff;
+  box-shadow: none;
+}
+
+#timelineBar .tl-resize-grip::after {
+  left: 1px;
+  width: 4px;
+  height: 12px;
+  background: repeating-linear-gradient(to right, rgba(255, 255, 255, 0.7) 0 1px, transparent 1px 2px);
+}
+
+#timelineBar .playhead-line {
+  width: 1.5px;
+  background: #ff6161;
+}
+
+/* start and end: hairlines with small pins on the ruler */
+#timelineBar .tl-start-line,
+#timelineBar .tl-end-line {
+  width: 1.5px;
+}
+
+#timelineBar .tl-start-knob::after,
+#timelineBar .tl-end-knob::after {
+  left: 9px;
+  top: 4px;
+  width: 10px;
+  height: 12px;
+  border-radius: 2px;
+  clip-path: polygon(0 0, 100% 0, 100% 62%, 50% 100%, 0 62%);
+}
+
+#timelineBar .tl-before-start,
+#timelineBar .tl-after-end {
+  background: rgba(0, 0, 0, 0.55);
+}
+
+/* the scrollbar: a thin line */
+#timelineBar .track-scrollbar::before {
+  top: 8px;
+  height: 3px;
+  background: #242424;
+}
+
+#timelineBar .track-scrollbar-thumb {
+  top: 7px;
+  height: 5px;
+  border-radius: 3px;
+  background: #4a4a4a;
+}
+
+#timelineBar .track-scrollbar-thumb.active {
+  background: #7a7a7a;
+}
