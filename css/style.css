@@ -1784,3 +1784,294 @@ svg.icon {
 #timelineBar .track-scrollbar-thumb.active {
   background: #7a7a7a;
 }
+
+/* ---- the rest pared down the same way: top bar, layers panel, home
+   screen, dialogs ---- */
+
+/* a tap's flash on a button with no tile behind it */
+@keyframes iconFlashGhost {
+  0% { background: rgba(107, 152, 255, 0.35); transform: scale(0.9); }
+  100% { background: transparent; transform: scale(1); }
+}
+
+#toolbar .icon-btn.flash,
+#layersPanel .icon-btn.flash,
+#timelineBar .icon-btn.flash,
+.home-header .icon-btn.flash {
+  animation-name: iconFlashGhost;
+}
+
+/* top bar */
+#toolbar {
+  gap: 2px;
+  padding: 6px 8px;
+  background: #161616;
+  border-bottom: 1px solid #262626;
+}
+
+#toolbar .icon-btn {
+  background: transparent;
+  color: #d0d0d0;
+  border-radius: 10px;
+}
+
+#toolbar .icon-btn:active {
+  background: #2a2a2a;
+}
+
+#toolbar .icon-btn.active {
+  background: transparent;
+  color: #6b98ff;
+}
+
+#toolbar .sep {
+  background: #2a2a2a;
+  margin: 8px 4px;
+}
+
+/* the colour: a round swatch */
+#colorPicker {
+  width: 26px;
+  height: 26px;
+  margin: 0 7px;
+  border-radius: 50%;
+  overflow: hidden;
+  box-shadow: 0 0 0 1.5px #3a3a3a;
+}
+
+#colorPicker::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+#colorPicker::-webkit-color-swatch {
+  border: none;
+  border-radius: 50%;
+}
+
+#colorPicker::-moz-color-swatch {
+  border: none;
+  border-radius: 50%;
+}
+
+/* layers panel */
+#layersBackdrop {
+  background: rgba(0, 0, 0, 0.25);
+}
+
+#layersPanel {
+  background: #161616;
+  border-left: 1px solid #262626;
+}
+
+.layers-panel-header {
+  gap: 2px;
+  border-bottom: none;
+  padding-bottom: 6px;
+}
+
+.layers-panel-header > span {
+  flex: 1 1 auto;
+  font-size: 15px;
+  font-weight: 600;
+  color: #ececec;
+}
+
+#layersPanel .icon-btn {
+  background: transparent;
+  color: #c8c8c8;
+}
+
+#layersPanel .icon-btn:active {
+  background: #2a2a2a;
+}
+
+#layersPanel .icon-btn.active {
+  background: transparent;
+  color: #6b98ff;
+}
+
+#layersList {
+  gap: 2px;
+  padding: 4px 6px;
+}
+
+.layer-row {
+  background: transparent;
+  border: none;
+  border-radius: 12px;
+  padding: 8px 6px;
+}
+
+.layer-row.active {
+  background: #1f2633;
+}
+
+.layer-row .thumb {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  background:
+    linear-gradient(45deg, #2c2c2c 25%, transparent 25%, transparent 75%, #2c2c2c 75%),
+    linear-gradient(45deg, #2c2c2c 25%, #242424 25%, #242424 75%, #2c2c2c 75%);
+  background-size: 10px 10px;
+  background-position: 0 0, 5px 5px;
+}
+
+.layer-row .layer-name {
+  font-size: 13px;
+  color: #e6e6e6;
+}
+
+.layer-row .layer-controls button {
+  width: 26px;
+  height: 22px;
+  background: transparent;
+  color: #8a8a8a;
+}
+
+.layer-row .layer-controls button:active {
+  background: #2a2a2a;
+}
+
+.layer-row .layer-tint {
+  gap: 10px;
+}
+
+.layer-row .layer-tint-preset {
+  width: 16px;
+  height: 16px;
+}
+
+/* sliders inside the app: a thin line and a round knob (as brush size) */
+.layer-row input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 18px;
+  background: transparent;
+}
+
+.layer-row input[type="range"]::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 2px;
+  background: #3a3a3a;
+}
+
+.layer-row input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5.5px;
+  border-radius: 50%;
+  background: #ececec;
+}
+
+.layer-row input[type="range"]::-moz-range-track {
+  height: 3px;
+  border-radius: 2px;
+  background: #3a3a3a;
+}
+
+.layer-row input[type="range"]::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: none;
+  border-radius: 50%;
+  background: #ececec;
+}
+
+/* home screen */
+.home-screen {
+  background: #121212;
+}
+
+.home-header {
+  background: #121212;
+  padding-bottom: 12px;
+}
+
+.home-header h1 {
+  font-size: 22px;
+  font-weight: 700;
+  color: #f2f2f2;
+}
+
+.home-header .icon-btn {
+  background: transparent;
+  color: #d0d0d0;
+  border-radius: 10px;
+}
+
+.home-header .icon-btn:active {
+  background: #2a2a2a;
+}
+
+.projects-grid {
+  gap: 12px;
+}
+
+.project-card {
+  background: #1c1c1c;
+  border: none;
+  border-radius: 14px;
+}
+
+.project-card .thumb-wrap {
+  background: #f4f4f4;
+}
+
+.project-card .project-info {
+  padding: 9px 10px 10px;
+}
+
+.project-card .project-name {
+  font-weight: 500;
+}
+
+.project-card .project-date {
+  color: #6f6f6f;
+}
+
+.project-card .project-delete,
+.project-card .project-copy {
+  width: 24px;
+  height: 24px;
+  background: rgba(0, 0, 0, 0.35);
+  color: rgba(255, 255, 255, 0.9);
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
+}
+
+.project-card .project-copy {
+  right: 36px;
+}
+
+/* dialogs */
+.modal-overlay {
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.modal-box {
+  background: #1c1c1c;
+  border-radius: 16px;
+}
+
+.preset-btn {
+  border: none;
+  border-radius: 10px;
+  background: #262626;
+  color: #d6d6d6;
+}
+
+.preset-btn:active {
+  background: #303030;
+}
+
+.custom-size input {
+  border: 1px solid #2c2c2c;
+  border-radius: 8px;
+  background: #121212;
+}
+
+.primary-btn {
+  border-radius: 10px;
+}
