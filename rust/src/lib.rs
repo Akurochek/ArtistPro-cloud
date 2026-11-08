@@ -253,3 +253,172 @@ pub unsafe extern "C" fn warp(
         }
     }
 }
+
+// ---- smoothUp: lines bigger with smooth crisp edges (js/LineScale.js) ----
+
+// [1 2 1]² / 16 blur in premultiplied colour, back to plain RGBA
+fn soften(src: &[u8], w: usize, h: usize) -> Vec<u8> {
+    let n = w * h;
+    let mut p = vec![0f32; n * 4];
+    for i in 0..n {
+        let j = i * 4;
+        let a = src[j + 3];
+        if a == 0 {
+            continue;
+        }
+        let f = a as f32 / 255.0;
+        p[j] = src[j] as f32 * f;
+        p[j + 1] = src[j + 1] as f32 * f;
+        p[j + 2] = src[j + 2] as f32 * f;
+        p[j + 3] = a as f32;
+    }
+    let mut tmp = vec![0f32; n * 4];
+    for y in 0..h {
+        for x in 0..w {
+            let j = (y * w + x) * 4;
+            let l = if x > 0 { j - 4 } else { j };
+            let r = if x + 1 < w { j + 4 } else { j };
+            for c in 0..4 {
+                tmp[j + c] = (p[l + c] + 2.0 * p[j + c] + p[r + c]) * 0.25;
+            }
+        }
+    }
+    let mut out = vec![0u8; n * 4];
+    let row = w * 4;
+    // (rounded as JavaScript's Uint8ClampedArray does: halves to even)
+    let clamp = |v: f32| -> u8 { if v <= 0.0 { 0 } else if v >= 255.0 { 255 } else { (v as f64).round_ties_even() as u8 } };
+    for y in 0..h {
+        for x in 0..w {
+            let j = (y * w + x) * 4;
+            let u = if y > 0 { j - row } else { j };
+            let d = if y + 1 < h { j + row } else { j };
+            let a = (tmp[u + 3] + 2.0 * tmp[j + 3] + tmp[d + 3]) * 0.25;
+            if a < 0.5 {
+                continue;
+            }
+            let f = 255.0 / a;
+            out[j] = clamp((tmp[u] + 2.0 * tmp[j] + tmp[d]) * 0.25 * f);
+            out[j + 1] = clamp((tmp[u + 1] + 2.0 * tmp[j + 1] + tmp[d + 1]) * 0.25 * f);
+            out[j + 2] = clamp((tmp[u + 2] + 2.0 * tmp[j + 2] + tmp[d + 2]) * 0.25 * f);
+            out[j + 3] = clamp(a);
+        }
+    }
+    out
+}
+
+// the strongest alpha within r of each pixel (a square)
+fn max_around(src: &[u8], w: usize, h: usize, r: usize) -> Vec<u8> {
+    let n = w * h;
+    let mut t = vec![0u8; n];
+    for y in 0..h {
+        let row = y * w;
+        for x in 0..w {
+            let xa = x.saturating_sub(r);
+            let xb = (x + r).min(w - 1);
+            let mut m = 0u8;
+            for xx in xa..=xb {
+                let a = src[(row + xx) * 4 + 3];
+                if a > m {
+                    m = a;
+                }
+            }
+            t[row + x] = m;
+        }
+    }
+    let mut out = vec![0u8; n];
+    for y in 0..h {
+        let ya = y.saturating_sub(r);
+        let yb = (y + r).min(h - 1);
+        for x in 0..w {
+            let mut m = 0u8;
+            for yy in ya..=yb {
+                let a = t[yy * w + x];
+                if a > m {
+                    m = a;
+                }
+            }
+            out[y * w + x] = m;
+        }
+    }
+    out
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn smooth_up(src_ptr: *const u8, w: usize, h: usize, k: f64, out_ptr: *mut u8, ow: usize, oh: usize) {
+    let src0 = core::slice::from_raw_parts(src_ptr, w * h * 4);
+    let out = core::slice::from_raw_parts_mut(out_ptr, ow * oh * 4);
+    let src = soften(src0, w, h);
+    let near = max_around(&src, w, h, 2);
+    let slope = k * 0.85;
+    let sx = w as f64 / ow as f64;
+    let sy = h as f64 / oh as f64;
+    let wi = w as i64;
+    let hi = h as i64;
+    let clamp = |v: f64| -> u8 { if v <= 0.0 { 0 } else if v >= 255.0 { 255 } else { v.round_ties_even() as u8 } };
+    for yy in 0..oh {
+        let fy = (yy as f64 + 0.5) * sy - 0.5;
+        let fl = fy.floor();
+        let ty = fy - fl;
+        let mut y0 = fl as i64;
+        let mut y1 = y0 + 1;
+        if y0 < 0 { y0 = 0; }
+        if y1 > hi - 1 { y1 = hi - 1; }
+        if y0 > hi - 1 { y0 = hi - 1; }
+        let r0 = y0 as usize * w;
+        let r1 = y1 as usize * w;
+        for xx in 0..ow {
+            let fx = (xx as f64 + 0.5) * sx - 0.5;
+            let flx = fx.floor();
+            let tx = fx - flx;
+            let mut x0 = flx as i64;
+            let mut x1 = x0 + 1;
+            if x0 < 0 { x0 = 0; }
+            if x1 > wi - 1 { x1 = wi - 1; }
+            if x0 > wi - 1 { x0 = wi - 1; }
+            let (x0, x1) = (x0 as usize, x1 as usize);
+            let i00 = (r0 + x0) * 4;
+            let i01 = (r0 + x1) * 4;
+            let i10 = (r1 + x0) * 4;
+            let i11 = (r1 + x1) * 4;
+            let a00 = src[i00 + 3];
+            let a01 = src[i01 + 3];
+            let a10 = src[i10 + 3];
+            let a11 = src[i11 + 3];
+            let o = (yy * ow + xx) * 4;
+            let max4 = a00.max(a01).max(a10).max(a11);
+            if max4 == 0 {
+                out[o] = 0; out[o + 1] = 0; out[o + 2] = 0; out[o + 3] = 0;
+                continue;
+            }
+            let max = near[r0 + x0].max(near[r0 + x1]).max(near[r1 + x0]).max(near[r1 + x1]) as f64;
+            let w00 = (1.0 - tx) * (1.0 - ty);
+            let w01 = tx * (1.0 - ty);
+            let w10 = (1.0 - tx) * ty;
+            let w11 = tx * ty;
+            let p00 = a00 as f64 * w00;
+            let p01 = a01 as f64 * w01;
+            let p10 = a10 as f64 * w10;
+            let p11 = a11 as f64 * w11;
+            let a = p00 + p01 + p10 + p11;
+            let alpha = if a00 == a01 && a00 == a10 && a00 == a11 && a00 as f64 == max {
+                max
+            } else if max < 24.0 {
+                a
+            } else {
+                let n = a / max;
+                let mut e = (n - 0.5) * slope + 0.5;
+                if e < 0.0 { e = 0.0; } else if e > 1.0 { e = 1.0; }
+                e * max
+            };
+            if a > 0.0 {
+                for c in 0..3 {
+                    out[o + c] = clamp((src[i00 + c] as f64 * p00 + src[i01 + c] as f64 * p01 + src[i10 + c] as f64 * p10 + src[i11 + c] as f64 * p11) / a);
+                }
+            } else {
+                let j = if a00 != 0 { i00 } else if a01 != 0 { i01 } else if a10 != 0 { i10 } else { i11 };
+                out[o] = src[j]; out[o + 1] = src[j + 1]; out[o + 2] = src[j + 2];
+            }
+            out[o + 3] = clamp(alpha);
+        }
+    }
+}

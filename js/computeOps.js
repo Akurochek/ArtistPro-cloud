@@ -7,8 +7,8 @@ import { smoothUp } from './LineScale.js';
 export const OPS = {
   // smooth lines bigger (zoomed in): args { data (RGBA ArrayBuffer), w, h, k }
   // -> { data (ArrayBuffer), W, H }
-  smoothUp({ data, w, h, k }) {
-    const out = smoothUp(new Uint8ClampedArray(data), w, h, k);
+  smoothUp({ data, w, h, k }, impl) {
+    const out = (impl.smoothUp ?? smoothUp)(new Uint8ClampedArray(data), w, h, k);
     const W = Math.max(1, Math.round(w * k));
     const H = Math.max(1, Math.round(h * k));
     return { result: { data: out.buffer, W, H }, transfer: [out.buffer] };
