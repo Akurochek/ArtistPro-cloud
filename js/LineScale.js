@@ -18,6 +18,11 @@
 // (round(w·k) × round(h·k))
 export function smoothUp(src, w, h, k) {
   src = soften(src, w, h);
+  // how strong the line is around each pixel — over 5 × 5, not just the
+  // 2 × 2 being blended: the faint rim beside a line must be judged
+  // against the line itself (else it's rebuilt as a crisp grey shape of
+  // its own — little grey triangles along the edge)
+  const near = maxAround(src, w, h, 2);
   const W = Math.max(1, Math.round(w * k));
   const H = Math.max(1, Math.round(h * k));
   const out = new Uint8ClampedArray(W * H * 4);
@@ -52,8 +57,9 @@ export function smoothUp(src, w, h, k) {
       const a10 = src[i10 + 3];
       const a11 = src[i11 + 3];
       const o = (Y * W + X) * 4;
-      const max = Math.max(a00, a01, a10, a11);
-      if (max === 0) continue;
+      const max4 = Math.max(a00, a01, a10, a11);
+      if (max4 === 0) continue;
+      const max = Math.max(near[r0 + x0], near[r0 + x1], near[r1 + x0], near[r1 + x1]);
       const w00 = (1 - tx) * (1 - ty);
       const w01 = tx * (1 - ty);
       const w10 = (1 - tx) * ty;
@@ -65,8 +71,10 @@ export function smoothUp(src, w, h, k) {
       const p11 = a11 * w11;
       const A = p00 + p01 + p10 + p11;
       let alpha;
-      if (a00 === a01 && a00 === a10 && a00 === a11) {
+      if (a00 === a01 && a00 === a10 && a00 === a11 && a00 === max) {
         alpha = max; // inside a shape (or flat): as it is
+      } else if (max < 24) {
+        alpha = A; // barely anything here: left soft, not made into a shape
       } else {
         // the edge at half the local strength, rebuilt crisp; a faint line
         // stays faint but gets a clean edge too
@@ -88,6 +96,36 @@ export function smoothUp(src, w, h, k) {
         out[o + 2] = src[j + 2];
       }
       out[o + 3] = alpha;
+    }
+  }
+  return out;
+}
+
+// the strongest alpha within r pixels of each pixel (a square), as a
+// w × h array
+function maxAround(src, w, h, r) {
+  const n = w * h;
+  const a = new Uint8Array(n);
+  for (let i = 0; i < n; i++) a[i] = src[i * 4 + 3];
+  const t = new Uint8Array(n);
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = 0; x < w; x++) {
+      let m = 0;
+      const xa = Math.max(0, x - r);
+      const xb = Math.min(w - 1, x + r);
+      for (let xx = xa; xx <= xb; xx++) if (a[row + xx] > m) m = a[row + xx];
+      t[row + x] = m;
+    }
+  }
+  const out = new Uint8Array(n);
+  for (let y = 0; y < h; y++) {
+    const ya = Math.max(0, y - r);
+    const yb = Math.min(h - 1, y + r);
+    for (let x = 0; x < w; x++) {
+      let m = 0;
+      for (let yy = ya; yy <= yb; yy++) if (t[yy * w + x] > m) m = t[yy * w + x];
+      out[y * w + x] = m;
     }
   }
   return out;
