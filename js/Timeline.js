@@ -1,8 +1,8 @@
 import { readFrameImage, drawFrameImage } from './Frame.js';
 import { setIcon } from './Icons.js';
 
-const ZOOM_LEVELS = [16, 24, 32, 40, 60, 80, 120];
-const DEFAULT_ZOOM_INDEX = 3; // 40px per tick
+const ZOOM_LEVELS = [16, 24, 32, 40, 64, 80, 120];
+const DEFAULT_ZOOM_INDEX = 4; // 64px per tick: a one-tick frame is a landscape card
 const THUMB_SIZE = 52;
 const DRAG_THRESHOLD = 8;
 const HOLD_MS = 250;
@@ -537,7 +537,9 @@ export class Timeline {
 
     const strip = document.createElement('div');
     strip.className = 'tl-strip';
-    strip.style.backgroundSize = `${tileW}px 100%`;
+    strip.style.backgroundSize = 'auto 100%'; // the card's height, the picture's own shape
+    // one picture per card: in the middle of a one-tick frame, at the left of a longer one
+    if (duration > 1) strip.classList.add('tl-long');
     cell._strip = strip;
     cell.appendChild(strip);
 

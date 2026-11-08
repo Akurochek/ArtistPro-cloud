@@ -3171,3 +3171,36 @@ input.tween-count {
   border-radius: 50%;
   background: #f2f2f2;
 }
+
+/* frames on the strip: separate white landscape cards, one picture each
+   (not the picture repeated along the frame) */
+#timelineBar .tl-strip {
+  background-repeat: no-repeat;
+  background-position: center;
+  inset: 5px 3px;
+  border-radius: 6px;
+}
+
+#timelineBar .tl-strip.tl-long {
+  background-position: 6px center;
+}
+
+#timelineBar .tl-ticks {
+  inset: 5px 3px;
+  border-radius: 6px;
+}
+
+/* the frame buttons always fit: when more of them show (paste frames, the
+   movement's two) they get a little narrower instead of running off screen */
+#timelineBar .timeline-controls {
+  gap: 6px;
+}
+
+#timelineBar .timeline-controls .icon-btn.small {
+  flex: 0 1 44px;
+  min-width: 34px;
+}
+
+#timelineBar .timeline-controls .frame-indicator {
+  flex: 0 0 auto;
+}
