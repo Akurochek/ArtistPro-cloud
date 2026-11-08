@@ -2780,3 +2780,40 @@ input.tween-count {
 .color-tab.active {
   color: #6b98ff;
 }
+
+/* the size row: the number, − slider + */
+#timelineBar .brush-size-row #sizeLabel {
+  order: 0;
+  min-width: 38px;
+  color: #cfcfcf;
+  font-size: 13px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.size-step {
+  position: relative;
+  flex: 0 0 auto;
+  width: 40px;
+  height: 44px;
+  padding: 0;
+  border: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #111;
+  font: inherit;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1;
+  background: radial-gradient(circle at center, #e8e8e8 12px, transparent 13px);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.size-step:active {
+  background: radial-gradient(circle at center, #b8b8b8 12px, transparent 13px);
+}
+
+.size-step:disabled {
+  opacity: 0.35;
+}

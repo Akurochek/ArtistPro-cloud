@@ -53,7 +53,8 @@ const guideBtn = document.getElementById('guideBtn');
 const guidesToggleBtn = document.getElementById('guidesToggleBtn');
 const colorPicker = document.getElementById('colorPicker');
 const sizeSlider = document.getElementById('sizeSlider');
-const sizePresetBtns = [...document.querySelectorAll('.size-preset')];
+const sizeDownBtn = document.getElementById('sizeDownBtn');
+const sizeUpBtn = document.getElementById('sizeUpBtn');
 const brushSizeRow = document.getElementById('brushSizeRow');
 const sizeLabel = document.getElementById('sizeLabel');
 const clearBtn = document.getElementById('clearBtn');
@@ -2662,7 +2663,8 @@ export async function startEditor(choice) {
   function showSize() {
     sizeSlider.value = String(sizeToSlider(size));
     sizeLabel.textContent = String(size);
-    for (const b of sizePresetBtns) b.classList.toggle('active', Number(b.dataset.size) === size);
+    sizeDownBtn.disabled = size <= SIZE_MIN;
+    sizeUpBtn.disabled = size >= SIZE_MAX;
   }
 
   function setSize(next) {
@@ -2678,7 +2680,10 @@ export async function startEditor(choice) {
   showSize();
   showColor();
   sizeSlider.addEventListener('input', e => setSize(sliderToSize(Number(e.target.value))));
-  for (const b of sizePresetBtns) b.addEventListener('click', () => setSize(Number(b.dataset.size)));
+  // − / +: by 1 while thin, by about 5% when thick; holding keeps going
+  const sizeStep = () => Math.max(1, Math.round(size * 0.05));
+  onTapOrHold(sizeDownBtn, () => setSize(size - sizeStep()));
+  onTapOrHold(sizeUpBtn, () => setSize(size + sizeStep()));
 
   playBtn.addEventListener('click', () => {
     if (playTimer) {
