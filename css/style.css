@@ -2155,3 +2155,73 @@ svg.icon {
   border-color: rgba(107, 152, 255, 0.9);
   background: rgba(107, 152, 255, 0.15);
 }
+
+/* the "⋯" menu under the top bar: rows with an icon and words */
+.more-menu {
+  position: absolute;
+  top: calc(env(safe-area-inset-top) + 54px);
+  right: 8px;
+  z-index: 80;
+  display: none;
+  flex-direction: column;
+  min-width: 210px;
+  padding: 6px;
+  border-radius: 14px;
+  background: rgba(28, 28, 28, 0.97);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+}
+
+.more-menu.open {
+  display: flex;
+}
+
+.menu-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: #e6e6e6;
+  font-size: 15px;
+  text-align: left;
+  cursor: pointer;
+  position: relative;
+}
+
+.menu-item:active {
+  background: #2a2a2a;
+}
+
+.menu-item svg.icon {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 auto;
+  color: #b8b8b8;
+}
+
+/* a tool that's on (the fill borders) */
+.menu-item.active,
+.menu-item.active svg.icon,
+.menu-item.erase,
+.menu-item.erase svg.icon {
+  color: #6b98ff;
+}
+
+/* the top bar fits the screen: its buttons share the width */
+#toolbar {
+  overflow-x: hidden;
+}
+
+#toolbar .icon-btn {
+  flex: 1 1 0;
+  min-width: 36px;
+  max-width: 48px;
+  height: 44px;
+}
+
+#toolbar .sep {
+  flex: 0 0 1px;
+}

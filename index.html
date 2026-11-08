@@ -42,22 +42,20 @@
       <button data-icon="paint-bucket" id="fillBtn" class="icon-btn tool" title="Заливка"></button>
       <button data-icon="lasso" id="lassoBtn" class="icon-btn tool" title="Лассо"></button>
       <button data-icon="waypoints" id="polyBtn" class="icon-btn tool" title="Линия по точкам"></button>
-      <button data-icon="spline" id="guideBtn" class="icon-btn tool" title="Границы для заливки"></button>
-
-      <div class="sep"></div>
 
       <input type="color" id="colorPicker" value="#111111" title="Цвет">
 
-      <div class="sep"></div>
-
-      <button data-icon="brush-cleaning" id="clearBtn" class="icon-btn" title="Очистить слой"></button>
-
-      <div class="sep"></div>
-      <button data-icon="scan" id="fitViewBtn" class="icon-btn" title="Вписать холст"></button>
-      <button data-icon="share" id="exportBtn" class="icon-btn" title="Экспорт"></button>
-      <div class="sep"></div>
-      <button data-icon="save" id="saveBtn" class="icon-btn" title="Сохранить"></button>
+      <button data-icon="ellipsis" id="moreBtn" class="icon-btn" title="Ещё"></button>
     </header>
+
+    <!-- what's used now and then: under "⋯", with words -->
+    <div id="moreMenu" class="more-menu">
+      <button data-icon="share" id="exportBtn" class="menu-item"><span>Экспорт</span></button>
+      <button data-icon="save" id="saveBtn" class="menu-item"><span>Сохранить</span></button>
+      <button data-icon="scan" id="fitViewBtn" class="menu-item"><span>Вписать холст</span></button>
+      <button data-icon="spline" id="guideBtn" class="menu-item tool"><span>Границы для заливки</span></button>
+      <button data-icon="brush-cleaning" id="clearBtn" class="menu-item"><span>Очистить слой</span></button>
+    </div>
 
     <main id="canvasWrap">
       <div id="layerStack"></div>

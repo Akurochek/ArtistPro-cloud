@@ -712,6 +712,8 @@ export async function startEditor(choice) {
     deselectSelBtn.title = warp ? 'Применить трансформацию' : floating ? 'Готово' : 'Выделить';
     cancelSelBtn.title = warp ? 'Отменить трансформацию' : floating ? 'Отмена — вернуть как было' : 'Убрать контур';
     pasteBtn.disabled = !clipboard;
+    // there only when there's something to paste
+    pasteBtn.style.display = clipboard ? '' : 'none';
     updateMotionBtn();
     tweenBarOkBtn.title = motionEdit ? 'Пересоздать кадры движения' : 'Создать кадры';
     tweenBarCancelBtn.title = motionEdit ? 'Закрыть — движение как было' : 'Назад к выделению';
@@ -2465,6 +2467,18 @@ export async function startEditor(choice) {
   });
 
   fitViewBtn.addEventListener('click', fitView);
+
+  // "⋯": the menu of what's used now and then — closed by picking from it
+  // or by a touch anywhere else
+  const moreBtn = document.getElementById('moreBtn');
+  const moreMenu = document.getElementById('moreMenu');
+  moreBtn.addEventListener('click', () => moreMenu.classList.toggle('open'));
+  moreMenu.addEventListener('click', e => {
+    if (e.target.closest('.menu-item')) moreMenu.classList.remove('open');
+  });
+  document.addEventListener('pointerdown', e => {
+    if (moreMenu.classList.contains('open') && !e.target.closest('#moreMenu, #moreBtn')) moreMenu.classList.remove('open');
+  }, true);
 
   homeBtn.addEventListener('click', async () => {
     clearTimeout(saveTimer);
