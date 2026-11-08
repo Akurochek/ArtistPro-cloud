@@ -2214,7 +2214,6 @@ export async function startEditor(choice) {
     const switched = (tool === 'brush' || tool === 'eraser') && tool !== drawTool;
     if (tool === 'brush' || tool === 'eraser') drawTool = tool;
     const target = tool === 'brush' ? 'eraser' : tool === 'eraser' ? 'brush' : drawTool;
-    setIcon(brushBtn, target === 'eraser' ? 'eraser' : 'pencil');
     brushBtn.title = target === 'eraser' ? 'Переключить на ластик' : 'Переключить на кисть';
     if (switched) setSize(toolSizes[drawTool]);
     fillBtn.classList.toggle('active', tool === 'fill');
