@@ -13,7 +13,7 @@ const bytesOf = snaps => snaps.reduce((n, s) => n + (s.canvas ? TILE_BYTES : 0),
 const pieceBytes = p => (p.canvas ? p.canvas.width * p.canvas.height * 4 : 0);
 
 function entryBytes(entry) {
-  if (entry.type === 'object') return 0;
+  if (entry.type === 'object' || entry.type === 'merge') return 0;
   if (entry.type === 'objectPiece') return pieceBytes(entry.before) + pieceBytes(entry.after);
   if (entry.type === 'patch') return bytesOf(entry.tiles);
   let n = 0;
@@ -28,6 +28,12 @@ function releaseSnaps(snaps) {
 // frees the snapshot canvases an entry holds once it can't be used again
 function releaseEntry(entry) {
   if (!entry || entry.type === 'object') return;
+  if (entry.type === 'merge') {
+    // what this step would bring back, never to be used now
+    for (const f of entry.off.state.frames) f.release();
+    entry.off.upper?.release();
+    return;
+  }
   if (entry.type === 'objectPiece') {
     releaseCanvas(entry.before.canvas);
     releaseCanvas(entry.after.canvas);
@@ -174,6 +180,13 @@ export class History {
     }
   }
 
+  // two layers merged: lower now has the merged frames, upper (taken out,
+  // was at upperIndex) and lower's own state (before) are kept to undo it
+  pushMerge(lower, upper, upperIndex, before) {
+    this._push({ type: 'merge', layerId: lower.id, upperId: upper.id, off: { state: before, upper, upperIndex } });
+    this._clearRedo();
+  }
+
   // an object layer's keys changed (before / after: copies of its keys)
   recordObject(layer, before, after) {
     this._clearRedo();
@@ -295,6 +308,23 @@ export class History {
 
     if (entry.type === 'batch') {
       await this._applyBatch(layer, entry, inverse);
+      return entry;
+    }
+    if (entry.type === 'merge') {
+      // swap: what's off comes on, what's on goes off (kept for the way back)
+      const off = entry.off;
+      const state = layer.swapState(off.state);
+      if (off.upper) {
+        layerManager.insertLayer(off.upper, off.upperIndex);
+        off.upper.syncToTime(layerManager.playhead);
+        entry.off = { state, upper: null, upperIndex: off.upperIndex };
+        layerManager.setActive(entry.upperId);
+      } else {
+        const d = layerManager.detachLayer(entry.upperId);
+        entry.off = { state, upper: d?.layer ?? null, upperIndex: d?.index ?? off.upperIndex };
+        layerManager.setActive(layer.id);
+      }
+      layer.syncToTime(layerManager.playhead);
       return entry;
     }
     if (entry.type === 'objectPiece') {

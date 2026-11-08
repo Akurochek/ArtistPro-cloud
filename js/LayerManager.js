@@ -167,6 +167,26 @@ export class LayerManager {
     else this.activeIndex = Math.min(idx, this.layers.length - 1);
   }
 
+  // takes a layer out without letting its frames go (undo may put it back)
+  detachLayer(id) {
+    const idx = this.layers.findIndex(l => l.id === id);
+    if (idx === -1 || this.layers.length <= 1) return null;
+    const activeId = this.activeLayer?.id;
+    const [layer] = this.layers.splice(idx, 1);
+    invalidateDisplay();
+    if (activeId !== id) this.setActive(activeId);
+    else this.activeIndex = Math.min(idx, this.layers.length - 1);
+    return { layer, index: idx };
+  }
+
+  // a detached layer back at index
+  insertLayer(layer, index) {
+    const activeId = this.activeLayer?.id;
+    this.layers.splice(Math.max(0, Math.min(this.layers.length, index)), 0, layer);
+    if (activeId != null) this.setActive(activeId);
+    invalidateDisplay();
+  }
+
   setActive(id) {
     const idx = this.layers.findIndex(l => l.id === id);
     if (idx !== -1) this.activeIndex = idx;

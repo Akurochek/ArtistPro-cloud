@@ -484,7 +484,6 @@ export async function startEditor(choice) {
     const i = layerManager.layers.indexOf(upper);
     const lower = layerManager.layers[i - 1];
     if (!lower) return;
-    if (!confirm(`Объединить «${upper.name}» со слоем «${lower.name}»? Отменить это нельзя.`)) return;
     stopPlayback();
     if (floatingFragment) clearSelection();
     showExportProgress('Объединение слоёв…');
@@ -500,12 +499,12 @@ export async function startEditor(choice) {
     // undo steps of either layer no longer fit their frames
     history.forgetLayer(upper.id);
     history.forgetLayer(lower.id);
-    lower.encoding = result.encoding;
-    lower.opacity = 1; // baked into the pixels
-    lower.start = 0; // the merged frames run from 0
-    lower.tint = null; // the merged picture has the layers' own colors
-    lower.replaceFrames(result.frames);
-    layerManager.removeLayer(upper.id);
+    // the merged frames on the lower layer (opacity and colour baked into
+    // the pixels, running from 0); both layers as they were kept, so the
+    // merge can be undone
+    const before = lower.swapState({ frames: result.frames, encoding: result.encoding, opacity: 1, start: 0, tint: null });
+    const taken = layerManager.detachLayer(upper.id);
+    history.pushMerge(lower, upper, taken?.index ?? i, before);
     layerManager.setActive(lower.id);
     lower.syncToTime(layerManager.playhead);
     updateHistoryButtons();
@@ -3102,6 +3101,7 @@ export async function startEditor(choice) {
   undoBtn.addEventListener('click', () => runHistory(undoBtn, async () => {
     await history.undo(layerManager);
     const layer = layerManager.activeLayer;
+    layersPanel.render(); // (a merge undone brings a layer back)
     if (layer) layersPanel.refreshThumbnail(layer);
     timeline.render();
     renderOnionSkin();
@@ -3111,6 +3111,7 @@ export async function startEditor(choice) {
   redoBtn.addEventListener('click', () => runHistory(redoBtn, async () => {
     await history.redo(layerManager);
     const layer = layerManager.activeLayer;
+    layersPanel.render();
     if (layer) layersPanel.refreshThumbnail(layer);
     timeline.render();
     renderOnionSkin();
