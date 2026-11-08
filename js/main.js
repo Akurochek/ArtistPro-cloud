@@ -2662,6 +2662,7 @@ export async function startEditor(choice) {
   // the size controls showing `size`
   function showSize() {
     sizeSlider.value = String(sizeToSlider(size));
+    sizeSlider.style.setProperty('--fill', `${(sizeToSlider(size) / 10).toFixed(1)}%`);
     sizeLabel.textContent = String(size);
     sizeDownBtn.disabled = size <= SIZE_MIN;
     sizeUpBtn.disabled = size >= SIZE_MAX;

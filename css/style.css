@@ -2881,3 +2881,144 @@ input.tween-count {
   height: 30px;
   box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.25);
 }
+
+/* the bottom like the top: only the frame strip keeps a background; the
+   size row and the frame buttons float over the canvas as separate round
+   buttons, and touches between them reach the canvas */
+#timelineBar {
+  background: transparent;
+  border-top: none;
+  padding-bottom: 0;
+  pointer-events: none;
+}
+
+#timelineBar .brush-size-row,
+#timelineBar .timeline-controls {
+  pointer-events: none;
+}
+
+#timelineBar .brush-size-row > *,
+#timelineBar .timeline-controls > *,
+#timelineBar .tracks-container {
+  pointer-events: auto;
+}
+
+#timelineBar .tracks-container {
+  background: #161616;
+  border-top: 1px solid #262626;
+  padding-bottom: max(4px, calc(env(safe-area-inset-bottom) - 20px));
+}
+
+#timelineBar .timeline-controls {
+  gap: 8px;
+  padding: 6px 10px 8px;
+}
+
+#timelineBar .timeline-controls .sep {
+  flex: 0 0 4px;
+  margin: 0;
+  background: transparent;
+  pointer-events: none;
+}
+
+/* the last divider pushes the layers button and the frame number right */
+#timelineBar .timeline-controls .sep:last-of-type {
+  flex: 1 1 auto;
+}
+
+#timelineBar .timeline-controls .icon-btn.small {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: rgba(36, 36, 36, 0.78);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+  color: #e6e6e6;
+}
+
+#timelineBar .timeline-controls .icon-btn.small:active {
+  background: rgba(70, 70, 70, 0.9);
+}
+
+#timelineBar .timeline-controls .icon-btn.small.active {
+  background: rgba(36, 36, 36, 0.78);
+  color: #6b98ff;
+}
+
+#timelineBar .timeline-controls .icon-btn.small:disabled {
+  opacity: 1;
+  color: #6a6a6a;
+}
+
+#timelineBar .frame-indicator,
+#timelineBar .brush-size-row #sizeLabel {
+  padding: 5px 9px;
+  border-radius: 12px;
+  background: rgba(36, 36, 36, 0.78);
+  color: #e6e6e6;
+  font-size: 12px;
+}
+
+#timelineBar .brush-size-row {
+  padding: 4px 10px 0;
+  gap: 6px;
+}
+
+#timelineBar .brush-size-row #sizeLabel {
+  min-width: 0;
+}
+
+/* − / +: dark circles with white signs */
+#timelineBar .size-step {
+  color: #f2f2f2;
+  font-weight: 500;
+  background: radial-gradient(circle at center, rgba(36, 36, 36, 0.85) 14px, transparent 15px);
+}
+
+#timelineBar .size-step:active {
+  background: radial-gradient(circle at center, rgba(80, 80, 80, 0.95) 14px, transparent 15px);
+}
+
+/* the slider: filled in blue up to the knob */
+#sizeSlider::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(to right, #4f7fe8 var(--fill, 50%), rgba(36, 36, 36, 0.8) var(--fill, 50%));
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.15);
+}
+
+#sizeSlider::-moz-range-track {
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(to right, #4f7fe8 var(--fill, 50%), rgba(36, 36, 36, 0.8) var(--fill, 50%));
+}
+
+#sizeSlider::-webkit-slider-thumb {
+  width: 26px;
+  height: 26px;
+  margin-top: -10px;
+  background: #f2f2f2;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+
+#sizeSlider::-moz-range-thumb {
+  width: 26px;
+  height: 26px;
+}
+
+/* the scrollbar under the strip: same background, down to the bottom edge
+   (borders instead of margins: the thumb keeps its place) */
+#timelineBar .tracks-container {
+  padding-bottom: 0;
+}
+
+#timelineBar .track-scrollbar {
+  pointer-events: auto;
+  margin: 0;
+  border-top: 2px solid #161616;
+  border-left: 84px solid #161616;
+  border-right: 8px solid #161616;
+  border-bottom: max(4px, calc(env(safe-area-inset-bottom) - 20px)) solid #161616;
+  background-color: #161616;
+}

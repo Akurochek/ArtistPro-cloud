@@ -1081,7 +1081,7 @@ export class Timeline {
       // a tap beside the thumb brings that part into view first
       if (e.clientX < r.left || e.clientX > r.right) {
         const br = bar.getBoundingClientRect();
-        el.scrollLeft = (e.clientX - br.left) * ratio() - el.clientWidth / 2;
+        el.scrollLeft = (e.clientX - br.left - bar.clientLeft) * ratio() - el.clientWidth / 2; // (from inside its left border)
       }
       const x0 = e.clientX;
       const s0 = el.scrollLeft;
