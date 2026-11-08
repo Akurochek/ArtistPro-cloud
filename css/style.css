@@ -3204,3 +3204,30 @@ input.tween-count {
 #timelineBar .timeline-controls .frame-indicator {
   flex: 0 0 auto;
 }
+
+/* new canvas: smooth lines when zoomed in */
+.smooth-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 14px 0 4px;
+  min-height: 44px;
+  color: #ddd;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.smooth-choice input {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  margin: 1px 0 0;
+  accent-color: #6b98ff;
+}
+
+.smooth-choice small {
+  display: block;
+  margin-top: 3px;
+  color: #8a8a8a;
+  font-size: 12px;
+}

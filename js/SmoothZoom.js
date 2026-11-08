@@ -1,0 +1,142 @@
+// Smooth lines when zoomed in (the project's "Гладкие линии" setting):
+// instead of the frame's tiles blown up into squares, the part of each
+// layer on screen is rebuilt bigger with smooth edges (LineScale.smoothUp,
+// on the background thread) and that is shown.
+//
+// Only while still: during a pinch, a stroke or playback the plain tiles
+// show; a moment after things settle the visible part is rebuilt. A bit
+// more than the screen is done each time, so small moves reuse it.
+
+import { TILE } from './Frame.js';
+import { compute } from './Compute.js';
+import { perf } from './DebugLog.js';
+
+const SETTLE_MS = 160;
+// at least this many screen pixels per stored pixel before it's worth it
+export const SMOOTH_FROM = 1.8;
+const MAX_K = 4;
+// the rebuilt picture's size, all layers together (memory)
+const MAX_OUT_PX = 5_000_000;
+
+export class SmoothZoom {
+  constructor(invalidate) {
+    this.invalidate = invalidate;
+    this.entries = new Map(); // layer -> { frame, version, k, rect (stored px), canvas }
+    this.wanted = new Map(); // layer -> { frame, k, rect } asked for this render
+    this.timer = 0;
+    this.busy = false;
+    this.lastAsk = 0;
+  }
+
+  // the rebuilt picture for this layer's frame covering vis (document
+  // units) at magnification m (screen px per stored px), or null — then
+  // the caller draws the tiles and it's made soon
+  get(layer, frame, vis, m) {
+    const dpr = layer.dpr || 1;
+    const k = Math.min(MAX_K, Math.ceil(m));
+    const need = {
+      x0: Math.max(0, Math.floor(vis.x0 * dpr)),
+      y0: Math.max(0, Math.floor(vis.y0 * dpr)),
+      x1: Math.min(layer.pixelWidth, Math.ceil(vis.x1 * dpr)),
+      y1: Math.min(layer.pixelHeight, Math.ceil(vis.y1 * dpr)),
+    };
+    if (need.x1 <= need.x0 || need.y1 <= need.y0) return null;
+    const e = this.entries.get(layer);
+    const fits = e && e.frame === frame && e.version === frame.version && e.k === k
+      && e.rect.x0 <= need.x0 && e.rect.y0 <= need.y0 && e.rect.x1 >= need.x1 && e.rect.y1 >= need.y1;
+    if (fits) return e;
+    // the visible part and a margin round it
+    const mw = Math.round((need.x1 - need.x0) * 0.3);
+    const mh = Math.round((need.y1 - need.y0) * 0.3);
+    const rect = {
+      x0: Math.max(0, need.x0 - mw),
+      y0: Math.max(0, need.y0 - mh),
+      x1: Math.min(layer.pixelWidth, need.x1 + mw),
+      y1: Math.min(layer.pixelHeight, need.y1 + mh),
+    };
+    this.wanted.set(layer, { frame, version: frame.version, k, rect });
+    this._schedule();
+    // (the old one still fits this frame, a bit off: better than squares)
+    return e && e.frame === frame && e.version === frame.version ? e : null;
+  }
+
+  // nothing smooth wanted now (zoomed out, playing, setting off)
+  clear() {
+    for (const e of this.entries.values()) e.canvas.width = e.canvas.height = 0;
+    this.entries.clear();
+    this.wanted.clear();
+    clearTimeout(this.timer);
+    this.timer = 0;
+  }
+
+  // a layer no longer shown smooth (gone, hidden)
+  keepOnly(layers) {
+    for (const [layer, e] of this.entries) {
+      if (layers.has(layer)) continue;
+      e.canvas.width = e.canvas.height = 0;
+      this.entries.delete(layer);
+    }
+  }
+
+  _schedule() {
+    this.lastAsk = performance.now();
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this._run(), SETTLE_MS);
+  }
+
+  async _run() {
+    this.timer = 0;
+    if (this.busy) {
+      this._schedule();
+      return;
+    }
+    const jobs = [...this.wanted];
+    this.wanted.clear();
+    if (!jobs.length) return;
+    this.busy = true;
+    try {
+      const share = MAX_OUT_PX / jobs.length;
+      for (const [layer, job] of jobs) {
+        const t0 = performance.now();
+        const { frame, rect } = job;
+        let k = job.k;
+        const w = rect.x1 - rect.x0;
+        const h = rect.y1 - rect.y0;
+        while (k > 1 && w * k * h * k > share) k--;
+        if (k < 2) continue;
+        // the stored pixels of that part, from the tiles there
+        const src = document.createElement('canvas');
+        src.width = w;
+        src.height = h;
+        const sx = src.getContext('2d', { willReadFrequently: true });
+        for (const t of frame.tiles.values()) {
+          if (!t.canvas) continue;
+          const x = t.tx * TILE - rect.x0;
+          const y = t.ty * TILE - rect.y0;
+          if (x >= w || y >= h || x + TILE <= 0 || y + TILE <= 0) continue;
+          sx.drawImage(t.canvas, x, y);
+        }
+        const data = sx.getImageData(0, 0, w, h).data;
+        src.width = src.height = 0;
+        const r = await compute('smoothUp', { data: data.buffer, w, h, k }, [data.buffer]);
+        // drawn on meanwhile: this one's out of date — try again
+        if (frame.version !== job.version) {
+          this.wanted.set(layer, { ...job, version: frame.version });
+          continue;
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = r.W;
+        canvas.height = r.H;
+        canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(r.data), r.W, r.H), 0, 0);
+        const old = this.entries.get(layer);
+        if (old) old.canvas.width = old.canvas.height = 0;
+        this.entries.set(layer, { frame, version: job.version, k: job.k, rect, canvas });
+        perf('smooth-zoom', t0, { w, h, k });
+      }
+    } finally {
+      this.busy = false;
+    }
+    this.invalidate();
+    if (this.wanted.size) this._schedule();
+  }
+}

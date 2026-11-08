@@ -30,6 +30,7 @@
 
 import { dlog } from './DebugLog.js';
 import { blobKey } from './BlobKey.js';
+import { keepLinesDown, shrinkKeepingLines } from './LineScale.js';
 
 export const TILE = 512;
 const TILE_BYTES = TILE * TILE * 4;
@@ -235,6 +236,28 @@ function previewBytes() {
   return n;
 }
 
+// a playback preview (size × size) of a tile picture, keeping its lines:
+// shrunk to twice the size smoothly, then halved keeping the strongest line
+// under each pixel (a thin line doesn't fade into the paper)
+function previewKeepingLines(source, size) {
+  const out = smallCanvas(size);
+  const ox = out.getContext('2d');
+  const mid = Math.min(TILE, size * 2);
+  if (mid <= size) {
+    ox.imageSmoothingQuality = 'high';
+    ox.drawImage(source, 0, 0, size, size);
+    return out;
+  }
+  const c = smallCanvas(mid);
+  const cx = c.getContext('2d', { willReadFrequently: true });
+  cx.imageSmoothingQuality = 'high';
+  cx.drawImage(source, 0, 0, mid, mid);
+  const px = keepLinesDown(cx.getImageData(0, 0, mid, mid).data, mid, mid, size, size, 0.7);
+  ox.putImageData(new ImageData(px, size, size), 0, 0);
+  releaseCanvas(c);
+  return out;
+}
+
 function smallCanvas(size) {
   const c = document.createElement('canvas');
   c.width = size;
@@ -250,12 +273,9 @@ async function sharePreview(blob, size, urgent) {
     let p = decoding.get(key);
     if (!p) {
       p = (async () => {
-        const bitmap = await decodeBlob(blob, { width: size, height: size }, urgent, 'high');
-        const canvas = smallCanvas(size);
-        // (smooth even where the decode came out full size)
-        const cx = canvas.getContext('2d');
-        cx.imageSmoothingQuality = 'high';
-        cx.drawImage(bitmap, 0, 0, size, size);
+        const mid = Math.min(TILE, size * 2);
+        const bitmap = await decodeBlob(blob, { width: mid, height: mid }, urgent, 'high');
+        const canvas = previewKeepingLines(bitmap, size);
         bitmap.close?.();
         const e = { key, canvas, users: 0 };
         previewTiles.set(key, e);
@@ -742,10 +762,7 @@ export class Frame {
             const entry = await sharePreview(t.blob, size, urgent);
             tiles.push({ tx: t.tx, ty: t.ty, canvas: entry.canvas, entry });
           } else if (t.canvas) {
-            const canvas = smallCanvas(size);
-            const cx = canvas.getContext('2d');
-            cx.imageSmoothingQuality = 'high';
-            cx.drawImage(t.canvas, 0, 0, size, size);
+            const canvas = previewKeepingLines(t.canvas, size);
             tiles.push({ tx: t.tx, ty: t.ty, canvas, entry: { key: null, canvas, users: 1 } });
           }
         }));
@@ -835,9 +852,14 @@ export async function readFrameImage(frame, thumbSize = null) {
   const { pixelWidth: pw, pixelHeight: ph } = frame.owner;
   let w = pw;
   let h = ph;
+  let want = null; // a thumbnail: read at up to 4× its size, then shrunk keeping the lines
   if (thumbSize) {
-    w = typeof thumbSize === 'number' ? thumbSize : thumbSize.width;
-    h = typeof thumbSize === 'number' ? thumbSize : thumbSize.height;
+    want = {
+      w: Math.max(1, Math.round(typeof thumbSize === 'number' ? thumbSize : thumbSize.width)),
+      h: Math.max(1, Math.round(typeof thumbSize === 'number' ? thumbSize : thumbSize.height)),
+    };
+    w = Math.min(pw, want.w * 4);
+    h = Math.min(ph, want.h * 4);
   }
   const c = document.createElement('canvas');
   c.width = Math.max(1, Math.round(w));
@@ -868,6 +890,11 @@ export async function readFrameImage(frame, thumbSize = null) {
     }
   } finally {
     frame.pins--;
+  }
+  if (want && (c.width > want.w || c.height > want.h)) {
+    const small = shrinkKeepingLines(c, want.w, want.h);
+    releaseCanvas(c);
+    return { image: small, rect: { x: 0, y: 0, w: 1, h: 1 }, release: () => releaseCanvas(small) };
   }
   return { image: c, rect: { x: 0, y: 0, w: 1, h: 1 }, release: () => releaseCanvas(c) };
 }

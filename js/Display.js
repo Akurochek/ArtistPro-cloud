@@ -10,6 +10,7 @@
 import { TILE, setInvalidate, previewSizeNow } from './Frame.js';
 import { perfAdd } from './DebugLog.js';
 import { drawImageCover } from './LayerManager.js';
+import { SmoothZoom, SMOOTH_FROM } from './SmoothZoom.js';
 
 const OUTSIDE_VEIL = 'rgba(20, 20, 20, 0.45)';
 // onion skin: the previous frame in blue, the next one in red — each drawn
@@ -45,6 +46,9 @@ export class Display {
     this.cssWidth = 0;
     this.cssHeight = 0;
     this._raf = 0;
+    // smooth lines when zoomed in (the project's setting; see SmoothZoom.js)
+    this.smooth = new SmoothZoom(() => this.invalidate());
+    this._smoothOn = false;
     setInvalidate(() => this.invalidate());
     this.resize();
   }
@@ -99,8 +103,40 @@ export class Display {
     return { x0, y0, x1, y1 };
   }
 
-  // a frame's tiles inside the visible box (document units vis)
-  _drawFrame(ctx, layer, frame, vis) {
+  // a frame's tiles inside the visible box (document units vis) — or, zoomed
+  // in with smooth lines on, its rebuilt smooth picture where there is one
+  _drawFrame(ctx, layer, frame, vis, smooth = false) {
+    const m = this.view.scale * this.pixelRatio / (layer.dpr || 1);
+    const s = smooth && this._smoothOn && m >= SMOOTH_FROM ? this.smooth.get(layer, frame, vis, m) : null;
+    if (s) {
+      const dpr = layer.dpr || 1;
+      const r = s.rect;
+      const x = r.x0 / dpr;
+      const y = r.y0 / dpr;
+      const w = (r.x1 - r.x0) / dpr;
+      const h = (r.y1 - r.y0) / dpr;
+      ctx.save();
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(s.canvas, x, y, w, h);
+      ctx.restore();
+      // the screen reaches past it: the tiles there (not under it)
+      if (r.x0 / dpr > vis.x0 || r.y0 / dpr > vis.y0 || r.x1 / dpr < vis.x1 || r.y1 / dpr < vis.y1) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(vis.x0 - 1, vis.y0 - 1, vis.x1 - vis.x0 + 2, vis.y1 - vis.y0 + 2);
+        ctx.rect(x, y, w, h);
+        ctx.clip('evenodd');
+        this._drawTiles(ctx, layer, frame, vis);
+        ctx.restore();
+      }
+      this._smoothShown.add(layer);
+      return;
+    }
+    this._drawTiles(ctx, layer, frame, vis);
+  }
+
+  _drawTiles(ctx, layer, frame, vis) {
     const dpr = layer.dpr;
     const t0x = Math.floor((vis.x0 * dpr) / TILE);
     const t0y = Math.floor((vis.y0 * dpr) / TILE);
@@ -154,10 +190,12 @@ export class Display {
   }
 
   // tint: draw the frame's shapes in this one color (onion skin)
-  _drawLayer(ctx, layer, frame, vis, alpha, tint = null) {
+  // smooth: may show the rebuilt smooth picture (the layer's own frame,
+  // not the onion skin or the fill borders)
+  _drawLayer(ctx, layer, frame, vis, alpha, tint = null, smooth = false) {
     if (!frame?.resident) return;
     // a video layer is JPEG: no transparency, black past the camera
-    this._paint(ctx, alpha, tint, layer.encoding === 'jpeg', c => this._drawFrame(c, layer, frame, vis));
+    this._paint(ctx, alpha, tint, layer.encoding === 'jpeg', c => this._drawFrame(c, layer, frame, vis, smooth));
   }
 
   // an object layer at its tick — outside its span only while it's the
@@ -241,6 +279,9 @@ export class Display {
     }
 
     const vis = this.visibleDocRect();
+    // smooth lines: the project's setting, and not while playing
+    this._smoothOn = Boolean(lm.smoothZoom) && !previewSizeNow() && !this.playing;
+    this._smoothShown = new Set();
 
     for (const layer of lm.layers) {
       if (!layer.visible || layer.opacity <= 0) continue;
@@ -255,9 +296,12 @@ export class Display {
         const p = layer.previewShown;
         this._paint(ctx, layer.opacity, lm.tintOf(layer), layer.encoding === 'jpeg', c => this._drawPreview(c, layer, p, vis));
       } else {
-        this._drawLayer(ctx, layer, layer.shownFrame, vis, layer.opacity, lm.tintOf(layer));
+        this._drawLayer(ctx, layer, layer.shownFrame, vis, layer.opacity, lm.tintOf(layer), true);
       }
     }
+    // rebuilt pictures no layer showed this time (zoomed out, hidden…): let go
+    if (!this._smoothOn) this.smooth.clear();
+    else this.smooth.keepOnly(this._smoothShown);
 
     // onion skin: the selected layer's neighbouring frames only (with
     // every layer's, other layers looked see-through over each other) —
