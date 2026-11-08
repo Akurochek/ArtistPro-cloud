@@ -95,11 +95,12 @@ const decodeLimit = makeLimiter(2);
 // size: null (full) or { width, height }; quality of the shrinking: 'low'
 // (thumbnails) or 'high' (playback previews — Safari's 'low' is nearly
 // unsmoothed: jagged lines that crawl from frame to frame)
-function decodeBlob(blob, size = null, urgent = false, quality = 'low') {
+// base: for a tile kept as a difference, the tile it's the difference from
+function decodeBlob(blob, size = null, urgent = false, quality = 'low', base = null) {
   return decodeLimit(async () => {
     // the app's own format: unpacked on the background thread
     if (blob.type === TILE_TYPE) {
-      const r = await compute('decodeTile', { bytes: await blob.arrayBuffer() });
+      const r = await compute('decodeTile', { bytes: await blob.arrayBuffer(), base: base ? await base.arrayBuffer() : null });
       const img = new ImageData(new Uint8ClampedArray(r.data), r.w, r.h);
       if (size) {
         try {
@@ -132,23 +133,42 @@ export function releaseCanvas(canvas) {
 }
 
 // any picture blob (the app's own format or PNG/JPEG) -> an ImageBitmap
-export function decodeImage(blob) {
-  return decodeBlob(blob);
+export function decodeImage(blob, base = null) {
+  return decodeBlob(blob, null, false, 'low', base);
+}
+
+// a picture's identity for the shared caches: a difference is that only
+// together with its base
+async function pictureKey(blob, base) {
+  return base ? `${await blobKey(blob)}+${await blobKey(base)}` : blobKey(blob);
 }
 
 // a drawing: the app's own format (TileCodec.js) — smaller than PNG and
 // quicker to make; PNG where the browser can't compress; a video layer: JPEG
 export async function encodeCanvas(canvas, encoding) {
+  return (await encodeTileCanvas(canvas, encoding)).blob;
+}
+
+// as encodeCanvas, maybe kept as the difference from base (a full tile of
+// an earlier frame, same place) -> { blob, base } (base: null, or the one
+// it depends on — the blob may also be base itself, when nothing changed)
+export async function encodeTileCanvas(canvas, encoding, base = null) {
   if (encoding !== 'jpeg' && canCompress() && canvas.width && canvas.height) {
     try {
       const { width: w, height: h } = canvas;
       const data = canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, h).data;
-      const r = await compute('encodeTile', { data: data.buffer, w, h }, [data.buffer]);
-      return new Blob([r.bytes], { type: TILE_TYPE });
+      const useBase = base?.type === TILE_TYPE ? base : null;
+      const r = await compute('encodeTile', { data: data.buffer, w, h, base: useBase ? await useBase.arrayBuffer() : null }, [data.buffer]);
+      if (r.same) return { blob: useBase, base: null };
+      return { blob: new Blob([r.bytes], { type: TILE_TYPE }), base: r.delta ? useBase : null };
     } catch {
       // fall back to PNG
     }
   }
+  return { blob: await encodePlain(canvas, encoding), base: null };
+}
+
+function encodePlain(canvas, encoding) {
   const type = encoding === 'jpeg' ? 'image/jpeg' : 'image/png';
   return new Promise((resolve, reject) => {
     canvas.toBlob(blob => (blob ? resolve(blob) : reject(new Error('Не удалось закодировать кадр'))), type, JPEG_QUALITY);
@@ -177,14 +197,14 @@ const sharedTiles = new Map(); // picture key (BlobKey) -> { key, canvas, users 
 const decoding = new Map(); // picture key -> Promise of its entry
 
 // the decoded picture of blob, shared — the caller holds one use of it
-async function shareDecoded(blob, urgent) {
-  const key = await blobKey(blob);
+async function shareDecoded(blob, urgent, base = null) {
+  const key = await pictureKey(blob, base);
   let entry = sharedTiles.get(key);
   if (!entry) {
     let p = decoding.get(key);
     if (!p) {
       p = (async () => {
-        const bitmap = await decodeBlob(blob, null, urgent);
+        const bitmap = await decodeBlob(blob, null, urgent, 'low', base);
         const canvas = newTileCanvas();
         canvas.getContext('2d').drawImage(bitmap, 0, 0);
         bitmap.close?.();
@@ -298,15 +318,15 @@ function smallCanvas(size) {
 }
 
 // the preview of an encoded tile picture, shared
-async function sharePreview(blob, size, urgent) {
-  const key = `${await blobKey(blob)}@${size}`;
+async function sharePreview(blob, size, urgent, base = null) {
+  const key = `${await pictureKey(blob, base)}@${size}`;
   let entry = previewTiles.get(key);
   if (!entry) {
     let p = decoding.get(key);
     if (!p) {
       p = (async () => {
         const mid = Math.min(TILE, size * 2);
-        const bitmap = await decodeBlob(blob, { width: mid, height: mid }, urgent, 'high');
+        const bitmap = await decodeBlob(blob, { width: mid, height: mid }, urgent, 'high', base);
         const canvas = previewKeepingLines(bitmap, size);
         bitmap.close?.();
         const e = { key, canvas, users: 0 };
@@ -416,7 +436,7 @@ export class Frame {
   // tiles: [{ x, y, blob }] as saved
   static fromTiles(owner, duration, tiles) {
     const f = new Frame(owner, duration);
-    for (const t of tiles) f.tiles.set(keyOf(t.x, t.y), { tx: t.x, ty: t.y, canvas: null, shared: null, blob: t.blob, dirty: false, v: 0 });
+    for (const t of tiles) f.tiles.set(keyOf(t.x, t.y), { tx: t.x, ty: t.y, canvas: null, shared: null, blob: t.blob, base: t.base ?? null, dirty: false, v: 0 });
     return f;
   }
 
@@ -452,7 +472,7 @@ export class Frame {
       // a tile with changes not encoded yet has no usable blob
       const blob = t.dirty ? null : t.blob;
       if (!canvas && !blob) continue;
-      f.tiles.set(k, { tx: t.tx, ty: t.ty, canvas, shared, blob, dirty: !blob, v: 0 });
+      f.tiles.set(k, { tx: t.tx, ty: t.ty, canvas, shared, blob, base: blob ? t.base ?? null : null, dirty: !blob, v: 0 });
     }
     if (this.resident) {
       f.dirty = [...f.tiles.values()].some(t => t.dirty);
@@ -529,7 +549,7 @@ export class Frame {
         await Promise.all([...this.tiles.values()].map(async t => {
           if (t.canvas || !t.blob) return;
           const blob = t.blob;
-          const entry = await shareDecoded(blob, urgent);
+          const entry = await shareDecoded(blob, urgent, t.base ?? null);
           if (!t.canvas && t.blob === blob && this.tiles.get(keyOf(t.tx, t.ty)) === t) {
             t.canvas = entry.canvas;
             t.shared = entry;
@@ -715,6 +735,20 @@ export class Frame {
     }
   }
 
+  // the full picture the same place had in the frame before this one, to
+  // keep this tile as the difference from (frames are mostly copied and
+  // changed a little) — the earlier tile's own base where it's a
+  // difference itself (never a difference of a difference)
+  _baseFor(k) {
+    if (this.isGuide) return null;
+    const frames = this.owner?.frames;
+    const i = frames ? frames.indexOf(this) : -1;
+    if (i <= 0) return null;
+    const t = frames[i - 1].tiles?.get(k);
+    if (!t || t.dirty || !t.blob) return null;
+    return t.base ?? t.blob;
+  }
+
   async _encodeOnce() {
     const version = this.version;
     const jobs = [];
@@ -728,10 +762,11 @@ export class Frame {
       // all of a frame's tiles at once — the browser encodes in parallel
       const v = t.v;
       // borders are line art on transparency — never JPEG, even on a video layer
-      jobs.push(encodeCanvas(t.canvas, this.isGuide ? 'png' : this.owner.encoding).then(blob => {
+      jobs.push(encodeTileCanvas(t.canvas, this.isGuide ? 'png' : this.owner.encoding, this._baseFor(k)).then(({ blob, base }) => {
         // drawn on again meanwhile: this blob is already stale
         if (t.v === v) {
           t.blob = blob;
+          t.base = base;
           t.dirty = false;
         }
       }));
@@ -750,7 +785,7 @@ export class Frame {
     if (this.guide && !this.guide.isBlank) guide = (await this.guide.serialize()).tiles;
     if (this.legacy) return { blob: this.legacy.blob, extent: { ...this.legacy.extent }, guide };
     const tiles = [];
-    for (const t of this.tiles.values()) if (t.blob) tiles.push({ x: t.tx, y: t.ty, blob: t.blob });
+    for (const t of this.tiles.values()) if (t.blob) tiles.push(t.base ? { x: t.tx, y: t.ty, blob: t.blob, base: t.base } : { x: t.tx, y: t.ty, blob: t.blob });
     return { tiles, guide };
   }
 
@@ -791,7 +826,7 @@ export class Frame {
       } else {
         await Promise.all([...this.tiles.values()].map(async t => {
           if (t.blob && !t.dirty) {
-            const entry = await sharePreview(t.blob, size, urgent);
+            const entry = await sharePreview(t.blob, size, urgent, t.base ?? null);
             tiles.push({ tx: t.tx, ty: t.ty, canvas: entry.canvas, entry });
           } else if (t.canvas) {
             const canvas = previewKeepingLines(t.canvas, size);
@@ -914,7 +949,7 @@ export async function readFrameImage(frame, thumbSize = null) {
         if (t.canvas) {
           ctx.drawImage(t.canvas, t.tx * TILE, t.ty * TILE);
         } else if (t.blob) {
-          const bitmap = await decodeBlob(t.blob, size);
+          const bitmap = await decodeBlob(t.blob, size, false, 'low', t.base ?? null);
           ctx.drawImage(bitmap, t.tx * TILE, t.ty * TILE, TILE, TILE);
           bitmap.close?.();
         }

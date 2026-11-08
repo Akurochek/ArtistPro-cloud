@@ -34,6 +34,10 @@ export function serializeLayers(layerManager) {
       motionIndex.set(m, motions.length);
       motions.push(serializeMotion(layer, m));
     }
+    // frames encoded in order: a tile can then be kept as the difference
+    // from the same place in the frame before (Frame._baseFor) — that one
+    // must be encoded first
+    for (const frame of layer.frames) if (frame.dirty) await frame.encode();
     const frames = await Promise.all(layer.frames.map(async frame => {
       const s = await frame.serialize();
       // guide: the frame's fill borders (tiles), if it has any
@@ -63,7 +67,7 @@ function serializeMotion(layer, m) {
     base: m.base ? layer.frames.indexOf(m.base) : -1,
     withStart: Boolean(m.withStart),
     piece: { blob, x, y, w, h },
-    template: [...m.template.values()].map(t => ({ x: t.tx, y: t.ty, blob: t.blob })),
+    template: [...m.template.values()].map(t => (t.base ? { x: t.tx, y: t.ty, blob: t.blob, base: t.base } : { x: t.tx, y: t.ty, blob: t.blob })),
     end: m.end,
     easing: m.easing,
     count: m.count,
@@ -78,7 +82,7 @@ function restoreMotion(frames, saved) {
     base: saved.base >= 0 ? frames[saved.base] : null,
     withStart: Boolean(saved.withStart),
     piece: { ...saved.piece, canvas: null },
-    template: new Map(saved.template.map(t => [`${t.x},${t.y}`, { tx: t.x, ty: t.y, blob: t.blob }])),
+    template: new Map(saved.template.map(t => [`${t.x},${t.y}`, { tx: t.x, ty: t.y, blob: t.blob, base: t.base ?? null }])),
     end: saved.end,
     easing: saved.easing,
     count: saved.count,

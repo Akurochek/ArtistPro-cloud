@@ -230,7 +230,7 @@ export async function detachBlobs(record) {
       return b;
     }
   };
-  const tiles = list => Promise.all((list ?? []).map(async t => ({ ...t, blob: await copy(t.blob) })));
+  const tiles = list => Promise.all((list ?? []).map(async t => (t.base ? { ...t, blob: await copy(t.blob), base: await copy(t.base) } : { ...t, blob: await copy(t.blob) })));
   for (const layer of record.layers ?? []) {
     for (const f of layer.frames) {
       if (f.tiles) f.tiles = await tiles(f.tiles);

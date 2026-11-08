@@ -71,7 +71,7 @@ export async function recordToDisk(record) {
     files.set(name, blob);
     return name;
   };
-  const tiles = list => Promise.all(list.map(async t => ({ x: t.x, y: t.y, file: await add(t.blob) })));
+  const tiles = list => Promise.all(list.map(async t => ({ x: t.x, y: t.y, file: await add(t.blob), ...(t.base ? { base: await add(t.base) } : {}) })));
   const fallback = backingFor(record.docWidth, record.docHeight).dpr;
 
   const layers = [];
@@ -158,7 +158,7 @@ export async function diskToRecord(json, getFile) {
   if (json?.format !== FORMAT) throw new Error('Это не проект Artist');
   if (json.version !== VERSION) throw new Error(`Проект сохранён более новой версией приложения (формат ${json.version})`);
   const get = name => (name ? getFile(name) : Promise.resolve(null));
-  const tiles = list => Promise.all(list.map(async t => ({ x: t.x, y: t.y, blob: await get(t.file) })));
+  const tiles = list => Promise.all(list.map(async t => ({ x: t.x, y: t.y, blob: await get(t.file), ...(t.base ? { base: await get(t.base) } : {}) })));
 
   const layers = await Promise.all(json.layers.map(async layer => (layer.kind === 'object' ? {
     kind: 'object',
@@ -224,7 +224,7 @@ export async function fitLayerPixels(layer, docWidth, docHeight) {
   const encoding = layer.encoding === 'jpeg' ? 'jpeg' : 'png';
   const redo = async (list, enc) => {
     if (!list?.length) return list;
-    const src = await Promise.all(list.map(async t => ({ x: t.x, y: t.y, bitmap: await decodeImage(t.blob) })));
+    const src = await Promise.all(list.map(async t => ({ x: t.x, y: t.y, bitmap: await decodeImage(t.blob, t.base ?? null) })));
     const keys = new Set();
     for (const t of src) {
       const x0 = Math.floor((t.x * size * k) / TILE);

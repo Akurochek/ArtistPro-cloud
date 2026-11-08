@@ -3432,7 +3432,7 @@ export async function startEditor(choice) {
       for (let i = from; i < placements.length; i++) {
         const interp = placements[i];
         const tiles = new Map();
-        for (const [k, tt] of template) if (tt.blob) tiles.set(k, { x: tt.tx, y: tt.ty, blob: tt.blob });
+        for (const [k, tt] of template) if (tt.blob) tiles.set(k, tt.base ? { x: tt.tx, y: tt.ty, blob: tt.blob, base: tt.base } : { x: tt.tx, y: tt.ty, blob: tt.blob });
         const { tx0, ty0, tx1, ty1 } = tileRange(fragmentRectPx(layer, [{ center, ...interp }], fragment));
         for (let ty = ty0; ty <= ty1; ty++) {
           for (let tx = tx0; tx <= tx1; tx++) {
@@ -3440,7 +3440,7 @@ export async function startEditor(choice) {
             sctx.clearRect(0, 0, TILE, TILE);
             const base = template.get(k);
             if (base && !base.canvas && base.blob) {
-              const bm = await decodeImage(base.blob);
+              const bm = await decodeImage(base.blob, base.base ?? null);
               base.canvas = newTileCanvas();
               base.canvas.getContext('2d').drawImage(bm, 0, 0);
               bm.close?.();

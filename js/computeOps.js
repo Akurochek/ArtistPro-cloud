@@ -8,14 +8,17 @@ import { encodeTile, decodeTile } from './TileCodec.js';
 export const OPS = {
   // a drawn tile to the app's picture format: args { data (RGBA
   // ArrayBuffer), w, h } -> { bytes (ArrayBuffer) }
-  async encodeTile({ data, w, h }, impl) {
-    const bytes = await encodeTile(new Uint8Array(data), w, h, impl);
-    return { result: { bytes: bytes.buffer }, transfer: [bytes.buffer] };
+  // (base: a full tile's bytes from an earlier frame — kept as the
+  // difference from it if that's clearly smaller; result.delta says so)
+  async encodeTile({ data, w, h, base }, impl) {
+    const { bytes, delta, same } = await encodeTile(new Uint8Array(data), w, h, impl, base ? new Uint8Array(base) : null);
+    if (same) return { result: { same: true }, transfer: [] };
+    return { result: { bytes: bytes.buffer, delta }, transfer: [bytes.buffer] };
   },
 
   // and back: args { bytes (ArrayBuffer) } -> { data (RGBA ArrayBuffer), w, h }
-  async decodeTile({ bytes }, impl) {
-    const { data, w, h } = await decodeTile(new Uint8Array(bytes), impl);
+  async decodeTile({ bytes, base }, impl) {
+    const { data, w, h } = await decodeTile(new Uint8Array(bytes), impl, base ? new Uint8Array(base) : null);
     return { result: { data: data.buffer, w, h }, transfer: [data.buffer] };
   },
 

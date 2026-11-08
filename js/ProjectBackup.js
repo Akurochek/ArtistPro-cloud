@@ -25,8 +25,8 @@ async function dataURLToBlob(dataURL) {
   return res.blob();
 }
 
-const tilesToData = tiles => Promise.all(tiles.map(async t => ({ x: t.x, y: t.y, image: await blobToDataURL(t.blob) })));
-const tilesFromData = tiles => Promise.all(tiles.map(async t => ({ x: t.x, y: t.y, blob: await dataURLToBlob(t.image) })));
+const tilesToData = tiles => Promise.all(tiles.map(async t => ({ x: t.x, y: t.y, image: await blobToDataURL(t.blob), ...(t.base ? { base: await blobToDataURL(t.base) } : {}) })));
+const tilesFromData = tiles => Promise.all(tiles.map(async t => ({ x: t.x, y: t.y, blob: await dataURLToBlob(t.image), ...(t.base ? { base: await dataURLToBlob(t.base) } : {}) })));
 
 export async function exportProjectBackup(layerManager, meta) {
   // same encoded frames autosave uses (only changed ones get re-encoded);
@@ -110,7 +110,7 @@ async function makeBackupThumbnail(data, maxSize = 300) {
         const x = t.x * size;
         const y = t.y * size;
         if (x >= pw || y >= ph || x + size <= 0 || y + size <= 0) continue;
-        const bitmap = await decodeImage(await dataURLToBlob(t.image));
+        const bitmap = await decodeImage(await dataURLToBlob(t.image), t.base ? await dataURLToBlob(t.base) : null);
         ctx.drawImage(bitmap, (x / pw) * w, (y / ph) * h, (size / pw) * w, (size / ph) * h);
       }
     } else if (f.image) {
