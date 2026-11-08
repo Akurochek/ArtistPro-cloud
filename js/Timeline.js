@@ -20,7 +20,7 @@ const VSWIPE_START = 10;
 const FLING_DECAY = 0.997;
 const TICKS_PER_SECOND = 12; // playback rate (main.js plays at 1000/12 ms)
 // room past the last frame, so the end marker can be pulled further out
-const SLACK_TICKS = 6;
+const SLACK_TICKS = 12;
 
 function ticksLabel(n) {
   const m10 = n % 10;
@@ -214,6 +214,11 @@ export class Timeline {
       const row = document.createElement('div');
       row.className = 'track-row';
       layer._tlRow = row;
+      // every tick shows a sheet: a clean white card wherever there's no
+      // frame (before the start, between frames, after the end), just
+      // like a frame's card — the frames lie over them
+      row.style.backgroundImage = this._sheetCards();
+      row.style.backgroundSize = `${this.pxPerTick}px 100%`;
 
       if (layer.kind === 'object') {
         this._fillObjectRow(layer, row);
@@ -244,6 +249,16 @@ export class Timeline {
     this.updatePlayhead();
     this._updateScrollbar();
     this.revealActive();
+  }
+
+  // one clean card per tick, as the row's repeating background (the same
+  // size and place as a frame's card: 3px in at the sides, 5px top/bottom)
+  _sheetCards() {
+    const w = this.pxPerTick;
+    const h = 52;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">`
+      + `<rect x="3" y="5" width="${w - 6}" height="${h - 10}" rx="6" fill="#fff"/></svg>`;
+    return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
   }
 
   // the selected layer's track scrolled into view, if it's out of it (one
