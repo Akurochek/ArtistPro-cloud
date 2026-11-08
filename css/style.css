@@ -2817,3 +2817,67 @@ input.tween-count {
 .size-step:disabled {
   opacity: 0.35;
 }
+
+/* no top bar: its buttons float over the canvas as separate round
+   buttons — undo / redo (/ paste) at the left, the tools at the right.
+   The bar itself lets touches through to the canvas between them. */
+#toolbar {
+  position: absolute;
+  top: env(safe-area-inset-top);
+  left: env(safe-area-inset-left);
+  right: env(safe-area-inset-right);
+  z-index: 20;
+  gap: 8px;
+  padding: 8px 10px;
+  background: transparent;
+  border: none;
+  overflow: visible;
+  pointer-events: none;
+}
+
+#toolbar > * {
+  pointer-events: auto;
+}
+
+/* the divider becomes the space between the two groups */
+#toolbar .sep {
+  flex: 1 1 auto;
+  margin: 0;
+  background: transparent;
+  pointer-events: none;
+}
+
+#toolbar .icon-btn,
+#toolbar .color-btn {
+  flex: 0 0 auto;
+  width: 44px;
+  min-width: 44px;
+  max-width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: rgba(36, 36, 36, 0.78);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+  color: #e6e6e6;
+}
+
+#toolbar .icon-btn:active,
+#toolbar .color-btn:active {
+  background: rgba(70, 70, 70, 0.9);
+}
+
+#toolbar .icon-btn:disabled {
+  opacity: 1;
+  color: #6a6a6a;
+}
+
+#toolbar .tool-btn {
+  color: #6b98ff;
+}
+
+#toolbar .color-btn i {
+  width: 30px;
+  height: 30px;
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.25);
+}
