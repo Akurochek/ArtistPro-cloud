@@ -8,25 +8,26 @@ import { warpPixels } from './Warp.js';
 import { hashBytes } from './hash.js';
 import { dlog } from './DebugLog.js';
 
-let worker = null;
-let ready = null; // resolves true once the worker has loaded, false if it can't
 let seq = 0;
 const waiting = new Map(); // id -> { resolve, reject }
 
-function startWorker() {
-  ready = new Promise(resolve => {
+// a background thread: { worker, ready (promise: true once loaded, false if
+// it can't), busy (jobs sent, not answered) }
+function startWorker(logEngine) {
+  const slot = { worker: null, ready: null, busy: 0 };
+  slot.ready = new Promise(resolve => {
     try {
-      worker = new Worker(new URL('./compute.worker.js', import.meta.url), { type: 'module' });
+      slot.worker = new Worker(new URL('./compute.worker.js', import.meta.url), { type: 'module' });
     } catch {
       resolve(false);
       return;
     }
     // (a worker that never says it's there: not waited for forever)
     const timer = setTimeout(() => resolve(false), 5000);
-    worker.onmessage = e => {
+    slot.worker.onmessage = e => {
       if (e.data?.ready) {
         clearTimeout(timer);
-        dlog('compute-engine', { engine: e.data.engine });
+        if (logEngine) dlog('compute-engine', { engine: e.data.engine });
         resolve(true);
         return;
       }
@@ -34,18 +35,40 @@ function startWorker() {
       const w = waiting.get(id);
       if (!w) return;
       waiting.delete(id);
+      slot.busy--;
       if (error) w.reject(new Error(error));
       else w.resolve(result);
     };
-    worker.onerror = () => {
+    slot.worker.onerror = () => {
       clearTimeout(timer);
       resolve(false);
-      for (const [, w] of waiting) w.reject(new Error('фоновый поток остановился'));
-      waiting.clear();
-      worker = null;
-      ready = Promise.resolve(false);
+      for (const [id, w] of waiting) {
+        if (w.slot !== slot) continue;
+        w.reject(new Error('фоновый поток остановился'));
+        waiting.delete(id);
+      }
+      slot.worker = null;
+      slot.ready = Promise.resolve(false);
     };
   });
+  return slot;
+}
+
+// the main background thread: everything; tile pictures (made and read
+// a lot, one by one) are also spread over a few more, so a frame's tiles
+// are read side by side — as the browser does with PNG
+let main = null;
+let tilePool = null;
+const TILE_OPS = new Set(['encodeTile', 'decodeTile']);
+
+function tileSlot() {
+  if (!tilePool) {
+    const cores = navigator.hardwareConcurrency || 4;
+    const n = Math.max(1, Math.min(3, cores - 2));
+    tilePool = [];
+    for (let i = 0; i < n; i++) tilePool.push(startWorker(false));
+  }
+  return tilePool.reduce((a, b) => (b.busy < a.busy ? b : a));
 }
 
 const local = async (op, args) => (await OPS[op](args, { floodFillPixels, warpPixels, hashBytes })).result;
@@ -53,11 +76,16 @@ const local = async (op, args) => (await OPS[op](args, { floodFillPixels, warpPi
 // op: a name in computeOps.js; transfer: buffers in args handed over to the
 // worker (unusable here afterwards — pass copies if they're still needed)
 export async function compute(op, args, transfer = []) {
-  if (!ready) startWorker();
-  if (!(await ready)) return local(op, args);
+  if (!main) main = startWorker(true);
+  let slot = TILE_OPS.has(op) ? tileSlot() : main;
+  if (!(await slot.ready)) {
+    slot = main;
+    if (!(await slot.ready)) return local(op, args);
+  }
   return new Promise((resolve, reject) => {
     const id = ++seq;
-    waiting.set(id, { resolve, reject });
-    worker.postMessage({ id, op, args }, transfer);
+    waiting.set(id, { resolve, reject, slot });
+    slot.busy++;
+    slot.worker.postMessage({ id, op, args }, transfer);
   });
 }

@@ -132,6 +132,7 @@ export async function decodeTile(bytes, impl = {}, base = null) {
     const b = await planesOf(base, impl);
     for (let i = 0; i < planes.length; i++) planes[i] += b[i];
   }
-  const data = impl.unpackPlanes ? impl.unpackPlanes(planes, n) : unpackPlanes(planes, n);
+  // (JavaScript here: as quick as Rust, without copying into its memory and out)
+  const data = unpackPlanes(planes, n);
   return { data, w, h };
 }

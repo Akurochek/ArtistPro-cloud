@@ -100,7 +100,8 @@ function decodeBlob(blob, size = null, urgent = false, quality = 'low', base = n
   return decodeLimit(async () => {
     // the app's own format: unpacked on the background thread
     if (blob.type === TILE_TYPE) {
-      const r = await compute('decodeTile', { bytes: await blob.arrayBuffer(), base: base ? await base.arrayBuffer() : null });
+      const r = await compute('decodeTile', { bytes: await blob.arrayBuffer(), base: base ? await base.arrayBuffer() : null, bitmap: true, size, quality });
+      if (r.bitmap) return r.bitmap;
       const img = new ImageData(new Uint8ClampedArray(r.data), r.w, r.h);
       if (size) {
         try {

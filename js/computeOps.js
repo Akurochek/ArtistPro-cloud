@@ -17,8 +17,23 @@ export const OPS = {
   },
 
   // and back: args { bytes (ArrayBuffer) } -> { data (RGBA ArrayBuffer), w, h }
-  async decodeTile({ bytes, base }, impl) {
+  // bitmap: made into an ImageBitmap right there (in the background thread:
+  // handed over ready to draw), at size { width, height } if given
+  async decodeTile({ bytes, base, bitmap, size, quality }, impl) {
     const { data, w, h } = await decodeTile(new Uint8Array(bytes), impl, base ? new Uint8Array(base) : null);
+    if (bitmap && typeof createImageBitmap === 'function') {
+      const img = new ImageData(data, w, h);
+      let bm = null;
+      if (size) {
+        try {
+          bm = await createImageBitmap(img, { resizeWidth: size.width, resizeHeight: size.height, resizeQuality: quality || 'low' });
+        } catch {
+          bm = null;
+        }
+      }
+      bm ??= await createImageBitmap(img);
+      return { result: { bitmap: bm, w, h }, transfer: [bm] };
+    }
     return { result: { data: data.buffer, w, h }, transfer: [data.buffer] };
   },
 
