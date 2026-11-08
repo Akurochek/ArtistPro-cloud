@@ -42,6 +42,10 @@ const fitViewBtn = document.getElementById('fitViewBtn');
 const undoBtn = document.getElementById('undoBtn');
 const redoBtn = document.getElementById('redoBtn');
 const brushBtn = document.getElementById('brushBtn');
+const toolBtn = document.getElementById('toolBtn');
+const toolMenu = document.getElementById('toolMenu');
+const toolBrushBtn = document.getElementById('toolBrushBtn');
+const toolEraserBtn = document.getElementById('toolEraserBtn');
 const fillBtn = document.getElementById('fillBtn');
 const lassoBtn = document.getElementById('lassoBtn');
 const guideBtn = document.getElementById('guideBtn');
@@ -543,6 +547,8 @@ export async function startEditor(choice) {
   // --- all mutable state declared up front, before anything gets called ---
   let tool = 'brush';
   let drawTool = 'brush'; // which of brush/eraser the combined button is on
+  const TOOL_ICONS = { brush: 'pencil', eraser: 'eraser', fill: 'paint-bucket', lasso: 'lasso', poly: 'waypoints', guide: 'spline' };
+  const TOOL_NAMES = { brush: 'Кисть', eraser: 'Ластик', fill: 'Заливка', lasso: 'Лассо', poly: 'Линия по точкам', guide: 'Границы для заливки' };
   let guideErase = false; // the border tool erases borders instead
   // the brush as it was left last time on this phone: both sizes, the colour
   const BRUSH_KEY = 'artist-brush';
@@ -2187,6 +2193,14 @@ export async function startEditor(choice) {
     updateHoverRing();
   });
 
+  // the tool button and the tool grid: which tool is on
+  function showToolButton() {
+    toolBrushBtn.classList.toggle('active', tool === 'brush');
+    toolEraserBtn.classList.toggle('active', tool === 'eraser');
+    setIcon(toolBtn, TOOL_ICONS[tool] || 'pencil');
+    toolBtn.title = 'Инструменты: сейчас ' + (TOOL_NAMES[tool] || '').toLowerCase();
+  }
+
   function setTool(next) {
     if (tool === 'lasso' && next !== 'lasso') clearSelection();
     // leaving the line tool: the line placed so far is drawn, not lost
@@ -2204,6 +2218,7 @@ export async function startEditor(choice) {
     brushBtn.title = target === 'eraser' ? 'Переключить на ластик' : 'Переключить на кисть';
     if (switched) setSize(toolSizes[drawTool]);
     fillBtn.classList.toggle('active', tool === 'fill');
+    showToolButton();
     lassoBtn.classList.toggle('active', tool === 'lasso');
     guideBtn.classList.toggle('active', tool === 'guide' && !guideErase);
     guideBtn.classList.toggle('erase', tool === 'guide' && guideErase);
@@ -2508,6 +2523,24 @@ export async function startEditor(choice) {
     else setTool(drawTool);
   });
   fillBtn.addEventListener('click', () => setTool('fill'));
+  showToolButton();
+  toolBrushBtn.addEventListener('click', () => setTool('brush'));
+  toolEraserBtn.addEventListener('click', () => setTool('eraser'));
+  // the tools: open under their button; picking one (or a touch elsewhere) closes them
+  toolBtn.addEventListener('click', () => {
+    const open = !toolMenu.classList.contains('open');
+    if (open) {
+      const r = toolBtn.getBoundingClientRect();
+      toolMenu.style.left = Math.max(8, Math.min(innerWidth - 8 - 236, r.left + r.width / 2 - 118)) + 'px';
+    }
+    toolMenu.classList.toggle('open', open);
+  });
+  toolMenu.addEventListener('click', e => {
+    if (e.target.closest('.tool-item')) toolMenu.classList.remove('open');
+  });
+  document.addEventListener('pointerdown', e => {
+    if (toolMenu.classList.contains('open') && !e.target.closest('#toolMenu, #toolBtn')) toolMenu.classList.remove('open');
+  }, true);
   // borders: first tap draws them, the next one switches to erasing them
   guideBtn.addEventListener('click', () => {
     if (tool === 'guide') guideErase = !guideErase;

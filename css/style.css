@@ -2469,3 +2469,60 @@ input.tween-count {
   margin: 4px 8px;
   background: #2e2e2e;
 }
+
+/* the tool button: the tool in use, in the accent colour */
+#toolbar .tool-btn {
+  color: #6b98ff;
+}
+
+/* all the tools: a grid under the tool button, icon over its name */
+.tool-menu {
+  right: auto;
+  width: 236px;
+  min-width: 0;
+  display: none;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+
+.tool-menu.open {
+  display: grid;
+}
+
+.tool-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 72px;
+  padding: 8px 4px;
+  border: none;
+  border-radius: 12px;
+  background: transparent;
+  color: #d0d0d0;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.2;
+  text-align: center;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.tool-item svg.icon {
+  width: 26px;
+  height: 26px;
+}
+
+.tool-item:active {
+  background: #2a2a2a;
+}
+
+.tool-item.active {
+  background: #26314f;
+  color: #6b98ff;
+}
+
+.tool-item.erase {
+  background: #3a2626;
+  color: #ff8a7a;
+}

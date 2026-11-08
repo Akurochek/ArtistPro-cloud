@@ -37,22 +37,31 @@
 
       <div class="sep"></div>
 
-      <button data-icon="eraser" id="brushBtn" class="icon-btn tool" title="Переключить на ластик"></button>
-      <button data-icon="paint-bucket" id="fillBtn" class="icon-btn tool" title="Заливка"></button>
-      <button data-icon="lasso" id="lassoBtn" class="icon-btn tool" title="Лассо"></button>
-      <button data-icon="waypoints" id="polyBtn" class="icon-btn tool" title="Линия по точкам"></button>
+      <!-- the tool in use; a tap opens all the tools -->
+      <button data-icon="pencil" id="toolBtn" class="icon-btn tool-btn" title="Инструменты"></button>
+      <!-- quick brush ↔ eraser -->
+      <button data-icon="eraser" id="brushBtn" class="icon-btn" title="Переключить на ластик"></button>
 
       <input type="color" id="colorPicker" value="#111111" title="Цвет">
 
       <button data-icon="ellipsis" id="moreBtn" class="icon-btn" title="Ещё"></button>
     </header>
 
+    <!-- all the tools, under the tool button -->
+    <div id="toolMenu" class="more-menu tool-menu">
+      <button data-icon="pencil" id="toolBrushBtn" class="tool-item"><span>Кисть</span></button>
+      <button data-icon="eraser" id="toolEraserBtn" class="tool-item"><span>Ластик</span></button>
+      <button data-icon="paint-bucket" id="fillBtn" class="tool-item"><span>Заливка</span></button>
+      <button data-icon="lasso" id="lassoBtn" class="tool-item"><span>Лассо</span></button>
+      <button data-icon="waypoints" id="polyBtn" class="tool-item"><span>Линия по точкам</span></button>
+      <button data-icon="spline" id="guideBtn" class="tool-item"><span>Границы для заливки</span></button>
+    </div>
+
     <!-- what's used now and then: under "⋯", with words -->
     <div id="moreMenu" class="more-menu">
       <button data-icon="share" id="exportBtn" class="menu-item"><span>Экспорт</span></button>
       <button data-icon="save" id="saveBtn" class="menu-item"><span>Сохранить</span></button>
       <button data-icon="scan" id="fitViewBtn" class="menu-item"><span>Вписать холст</span></button>
-      <button data-icon="spline" id="guideBtn" class="menu-item tool"><span>Границы для заливки</span></button>
       <button data-icon="brush-cleaning" id="clearBtn" class="menu-item"><span>Очистить слой</span></button>
       <div class="menu-sep"></div>
       <button data-icon="house" id="homeBtn" class="menu-item"><span>К проектам</span></button>
