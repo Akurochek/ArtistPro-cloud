@@ -76,6 +76,16 @@ export class SmoothZoom {
     e.notedVersion = frame.version;
   }
 
+  // the frame was marked changed with no pixels changed (a stroke's undo
+  // step saved): the smooth picture is no older for it
+  followVersion(layer, frame, from) {
+    const e = this.entries.get(layer);
+    if (e && e.frame === frame && (e.notedVersion ?? e.version) === from) {
+      if (e.version === from && !e.dirty) e.version = frame.version;
+      else e.notedVersion = frame.version;
+    }
+  }
+
   // nothing smooth wanted now (zoomed out, playing, setting off)
   clear() {
     for (const e of this.entries.values()) e.canvas.width = e.canvas.height = 0;

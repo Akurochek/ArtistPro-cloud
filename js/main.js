@@ -2030,7 +2030,10 @@ export async function startEditor(choice) {
     strokeRenderer = null;
     drawPointerId = null;
     const layer = layerManager.activeLayer;
+    const committed = history.pendingFrame;
+    const vBefore = committed?.version;
     history.commit();
+    if (layer && committed) display.smooth.followVersion(layer, committed, vBefore);
     if (layer) {
       layersPanel.refreshThumbnail(layer);
       timeline.refreshThumbnail(layer, layer.currentFrameIndex);
