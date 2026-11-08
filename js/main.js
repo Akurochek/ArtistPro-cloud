@@ -3,6 +3,7 @@ import { squareToQuad, warpCanvas, pixelsToCanvas } from './Warp.js';
 import { compute } from './Compute.js';
 import { Display } from './Display.js';
 import { setIcon } from './Icons.js';
+import { ColorWheel } from './ColorWheel.js';
 import { mergeDown } from './MergeLayers.js';
 import { LayerManager, drawImageCover } from './LayerManager.js';
 import { History } from './History.js';
@@ -2578,11 +2579,41 @@ export async function startEditor(choice) {
   });
   polyDoneBtn.addEventListener('click', () => commitPoly());
   polyBarEl.addEventListener('pointerdown', e => e.stopPropagation());
-  colorPicker.addEventListener('input', e => {
-    color = e.target.value;
-    rememberBrush();
-    if (polyPoints.length) drawSelectionOutline(); // the line being placed shows it
+  // the colour button opens the colour panel under it; the colour applies
+  // while the finger moves, is remembered when it lifts, and joins the
+  // recent ones when the panel closes
+  const colorPanel = document.getElementById('colorPanel');
+  let colorOpenedWith = null;
+  const colorWheel = new ColorWheel({
+    panel: colorPanel,
+    onChange: hex => {
+      color = hex;
+      showColor();
+      if (polyPoints.length) drawSelectionOutline(); // the line being placed shows it
+    },
+    onCommit: () => rememberBrush(),
   });
+  function showColor() {
+    colorPicker.firstElementChild.style.background = color;
+  }
+  function setColorPanelOpen(open) {
+    if (open === colorPanel.classList.contains('open')) return;
+    if (open) {
+      colorOpenedWith = color;
+      colorWheel.setColor(color);
+      const r = colorPicker.getBoundingClientRect();
+      colorPanel.classList.add('open');
+      const w = colorPanel.offsetWidth;
+      colorPanel.style.left = Math.max(8, Math.min(innerWidth - 8 - w, r.left + r.width / 2 - w / 2)) + 'px';
+    } else {
+      colorPanel.classList.remove('open');
+      if (color !== colorOpenedWith) colorWheel.remember(color);
+    }
+  }
+  colorPicker.addEventListener('click', () => setColorPanelOpen(!colorPanel.classList.contains('open')));
+  document.addEventListener('pointerdown', e => {
+    if (colorPanel.classList.contains('open') && !e.target.closest('#colorPanel, #colorPicker')) setColorPanelOpen(false);
+  }, true);
 
   // a tap does it once; holding repeats it (after a moment, then quicker)
   function onTapOrHold(btn, act) {
@@ -2638,7 +2669,7 @@ export async function startEditor(choice) {
   // as remembered (within what the slider allows)
   size = Math.max(Number(sizeSlider.min), Math.min(Number(sizeSlider.max), size));
   showSize();
-  colorPicker.value = color;
+  showColor();
   sizeSlider.addEventListener('input', e => setSize(Number(e.target.value)));
   for (const b of sizePresetBtns) b.addEventListener('click', () => setSize(Number(b.dataset.size)));
 
@@ -3883,7 +3914,8 @@ export async function startEditor(choice) {
   function pickColorAt(clientX, clientY) {
     const hex = sampleColorAt(view.screenToDocument(clientX, clientY, viewportCenter()));
     color = hex;
-    colorPicker.value = hex;
+    showColor();
+    if (colorPanel.classList.contains('open')) colorWheel.setColor(hex);
     rememberBrush();
     // the picked colour, shown just above the finger for a moment
     const r = canvasWrap.getBoundingClientRect();

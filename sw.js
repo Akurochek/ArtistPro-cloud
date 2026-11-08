@@ -1,7 +1,7 @@
 // own prefix: the computer version (artist-cache-*) may share the origin
 const CACHE_PREFIX = 'artist-cloud-';
 // bump with every change: a new version is fetched whole, in the background
-const CACHE_NAME = `${CACHE_PREFIX}v44`;
+const CACHE_NAME = `${CACHE_PREFIX}v45`;
 
 const APP_SHELL = [
   './',
@@ -48,6 +48,7 @@ const APP_SHELL = [
   './js/floodFill.js',
   './js/hash.js',
   './js/main.js',
+  './js/ColorWheel.js',
   './js/wasmCore.js',
   './js/wasm/artist_core.wasm',
   './icons/apple-touch-icon.png',

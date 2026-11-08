@@ -42,10 +42,13 @@
       <!-- quick brush ↔ eraser -->
       <button data-icon="arrow-right-left" id="brushBtn" class="icon-btn" title="Переключить на ластик"></button>
 
-      <input type="color" id="colorPicker" value="#111111" title="Цвет">
+      <button id="colorPicker" class="color-btn" title="Цвет"><i></i></button>
 
       <button data-icon="ellipsis" id="moreBtn" class="icon-btn" title="Ещё"></button>
     </header>
+
+    <!-- the colour: a ring of hues with a square inside, recent colours -->
+    <div id="colorPanel" class="color-panel"></div>
 
     <!-- all the tools, under the tool button -->
     <div id="toolMenu" class="more-menu tool-menu">
