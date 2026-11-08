@@ -2376,3 +2376,90 @@ input.tween-count:focus {
   outline: none;
   border-color: #6b98ff;
 }
+
+/* touch targets: every button can be hit within at least 44×44 pt while
+   its icon stays small — an invisible ::after around it (it reaches over
+   the gap to its neighbours, at most a pixel or two into one) */
+.icon-btn,
+.size-preset,
+.track-eye,
+.layer-row .vis-btn,
+.layer-row .layer-more-btn {
+  position: relative;
+}
+
+.icon-btn::after,
+.size-preset::after,
+.layer-row .vis-btn::after,
+.layer-row .layer-more-btn::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: max(100%, 44px);
+  height: max(100%, 44px);
+  transform: translate(-50%, -50%);
+}
+
+/* the frame strip's eye sits on its label (which has a background) */
+.track-eye::after {
+  content: '';
+  position: absolute;
+  inset: -8px -6px;
+}
+
+/* the colour: a 26 pt circle in a 40×44 target */
+#colorPicker {
+  width: 40px;
+  height: 44px;
+  margin: 0;
+  padding: 9px 7px;
+  border-radius: 0;
+  overflow: visible;
+  box-shadow: none;
+  background: transparent;
+}
+
+#colorPicker::-webkit-color-swatch {
+  box-shadow: 0 0 0 1.5px #3a3a3a;
+}
+
+#colorPicker::-moz-color-swatch {
+  box-shadow: 0 0 0 1.5px #3a3a3a;
+}
+
+/* the size slider: easy to grab */
+#sizeSlider,
+.layer-row input[type="range"] {
+  height: 44px;
+  background: transparent;
+}
+
+/* the bottom buttons */
+#timelineBar .timeline-controls {
+  min-height: 44px;
+}
+
+input.tween-count {
+  height: 40px;
+}
+
+/* the layer colour swatches: small circles, larger targets */
+.layer-row .layer-tint-preset {
+  position: relative;
+}
+
+.layer-row .layer-tint-preset::after {
+  content: '';
+  position: absolute;
+  inset: -12px -6px;
+}
+
+/* the new-canvas dialog */
+.preset-btn,
+#canvasWidthInput,
+#canvasHeightInput,
+#cancelCanvasBtn,
+#createCanvasBtn {
+  min-height: 44px;
+}
