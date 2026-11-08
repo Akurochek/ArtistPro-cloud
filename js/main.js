@@ -2600,9 +2600,9 @@ export async function startEditor(choice) {
     if (open === colorPanel.classList.contains('open')) return;
     if (open) {
       colorOpenedWith = color;
-      colorWheel.setColor(color);
       const r = colorPicker.getBoundingClientRect();
       colorPanel.classList.add('open');
+      colorWheel.open(color);
       const w = colorPanel.offsetWidth;
       colorPanel.style.left = Math.max(8, Math.min(innerWidth - 8 - w, r.left + r.width / 2 - w / 2)) + 'px';
     } else {
