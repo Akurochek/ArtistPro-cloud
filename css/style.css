@@ -2225,3 +2225,86 @@ svg.icon {
 #toolbar .sep {
   flex: 0 0 1px;
 }
+
+/* layers panel: one line per layer; its settings open under it ("⋯") */
+.layer-row .layer-controls {
+  flex-direction: row;
+  align-items: center;
+  gap: 2px;
+}
+
+.layer-row .layer-controls button {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+}
+
+.layer-row .layer-controls button svg.icon {
+  width: 18px;
+  height: 18px;
+}
+
+.layer-row .layer-more-btn.open {
+  color: #6b98ff;
+}
+
+.layer-details {
+  flex: 1 0 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 8px 2px 2px;
+}
+
+/* a word above its control (the panel is narrow) */
+.layer-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.layer-detail-label {
+  color: #9a9a9a;
+  font-size: 12px;
+}
+
+.layer-detail input[type="range"] {
+  width: 100%;
+}
+
+.layer-details .layer-tint {
+  flex: 1 1 auto;
+  padding-left: 0;
+}
+
+.layer-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.layer-actions button {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 40px;
+  padding: 0 6px;
+  white-space: nowrap;
+  border: none;
+  border-radius: 10px;
+  background: #242424;
+  color: #ddd;
+  font-size: 13px;
+}
+
+.layer-actions button svg.icon {
+  width: 16px;
+  height: 16px;
+}
+
+.layer-actions button:disabled {
+  opacity: 0.35;
+}

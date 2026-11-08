@@ -16,6 +16,9 @@ export class LayersPanel {
     this.onChange = onChange ?? (() => {});
     // a layer picked (its row tapped)
     this.onPick = onPick ?? (() => {});
+    // the layer whose settings are open ("⋯" on its row): opacity, colour,
+    // merge, delete — one at a time, the rest of the rows stay one line
+    this.expanded = null;
     this.onStructureChange = onStructureChange ?? (() => {});
     this.onBeforeRemove = onBeforeRemove ?? (() => {});
     this.onMerge = onMerge ?? (() => {});
@@ -194,7 +197,6 @@ export class LayersPanel {
       tintRow.appendChild(tintOff);
 
       main.appendChild(nameEl);
-      main.appendChild(opacitySlider);
 
       const controls = document.createElement('div');
       controls.className = 'layer-controls';
@@ -213,6 +215,7 @@ export class LayersPanel {
 
       const delBtn = document.createElement('button');
       setIcon(delBtn, 'trash-2');
+      delBtn.insertAdjacentHTML('beforeend', '<span>Удалить</span>');
       delBtn.title = 'Удалить слой';
       delBtn.disabled = layers.length <= 1;
       delBtn.addEventListener('click', e => {
@@ -230,6 +233,7 @@ export class LayersPanel {
       const below = layers[layers.indexOf(layer) - 1];
       const mergeBtn = document.createElement('button');
       setIcon(mergeBtn, 'merge');
+      mergeBtn.insertAdjacentHTML('beforeend', '<span>Слить вниз</span>');
       mergeBtn.title = 'Объединить со слоем ниже';
       mergeBtn.disabled = !below || !layer.visible || !below.visible || layer.kind === 'object' || below.kind === 'object';
       mergeBtn.addEventListener('click', e => {
@@ -237,9 +241,20 @@ export class LayersPanel {
         if (!mergeBtn.disabled) this.onMerge(layer);
       });
 
+      // its settings, opened under the row
+      const open = this.expanded === layer;
+      const moreBtn = document.createElement('button');
+      setIcon(moreBtn, 'ellipsis');
+      moreBtn.className = 'layer-more-btn' + (open ? ' open' : '');
+      moreBtn.title = 'Настройки слоя';
+      moreBtn.addEventListener('click', e => {
+        e.stopPropagation();
+        this.expanded = open ? null : layer;
+        this.render();
+      });
+
       controls.appendChild(visBtn);
-      controls.appendChild(mergeBtn);
-      controls.appendChild(delBtn);
+      controls.appendChild(moreBtn);
 
       row.addEventListener('click', () => {
         this.layerManager.setActive(layer.id);
@@ -259,8 +274,30 @@ export class LayersPanel {
       row.appendChild(thumbEl);
       row.appendChild(main);
       row.appendChild(controls);
-      // a line of its own under the rest (too wide beside it on a phone)
-      row.appendChild(tintRow);
+      if (open) {
+        // under the row, with words: opacity, colour, merge, delete
+        const details = document.createElement('div');
+        details.className = 'layer-details';
+        details.addEventListener('click', e => e.stopPropagation());
+        const line = (label, el) => {
+          const l = document.createElement('div');
+          l.className = 'layer-detail';
+          const t = document.createElement('span');
+          t.className = 'layer-detail-label';
+          t.textContent = label;
+          l.appendChild(t);
+          l.appendChild(el);
+          details.appendChild(l);
+        };
+        line('Прозрачность', opacitySlider);
+        line('Цвет', tintRow);
+        const actions = document.createElement('div');
+        actions.className = 'layer-actions';
+        actions.appendChild(mergeBtn);
+        actions.appendChild(delBtn);
+        details.appendChild(actions);
+        row.appendChild(details);
+      }
       this.listEl.appendChild(row);
     }
   }
