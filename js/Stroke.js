@@ -2,6 +2,13 @@
 // jitter — skipped
 const MIN_STEP = 0.5;
 
+// each new sample is pulled this far toward the finger from the last one
+// drawn (the rest: where the line already was). Touch positions come in
+// steps and wobble a little; drawn through as they are, zoomed in the
+// line's edge shows them as small steps. Half-way smooths that out with
+// hardly any lag (the line still ends exactly where the finger lifted).
+const FOLLOW = 0.4;
+
 // reflection of `b` through `a` — stands in for the missing neighbour
 // before the first / after the last sample when there are only two
 const reflect = (a, b) => ({ x: 2 * a.x - b.x, y: 2 * a.y - b.y, pressure: a.pressure });
@@ -62,6 +69,7 @@ export class StrokeRenderer {
 
   begin(point, baseWidth) {
     this.points = [point];
+    this.raw = point;
     this.baseWidth = baseWidth;
     const radius = (this.fixedWidth ?? baseWidth * point.pressure) / 2;
     const m = radius + 1;
@@ -75,6 +83,15 @@ export class StrokeRenderer {
 
   extend(point, baseWidth) {
     const last = this.points[this.points.length - 1];
+    this.raw = point;
+    if (last) {
+      point = {
+        ...point,
+        x: last.x + (point.x - last.x) * FOLLOW,
+        y: last.y + (point.y - last.y) * FOLLOW,
+        pressure: last.pressure + (point.pressure - last.pressure) * FOLLOW,
+      };
+    }
     if (last && Math.hypot(point.x - last.x, point.y - last.y) < MIN_STEP) return;
     this.baseWidth = baseWidth;
     this.points.push(point);
@@ -109,6 +126,13 @@ export class StrokeRenderer {
 
   // the last segment, up to where the finger lifted
   end() {
+    // up to where the finger really lifted
+    const last = this.points[this.points.length - 1];
+    if (this.raw && last && Math.hypot(this.raw.x - last.x, this.raw.y - last.y) >= MIN_STEP) {
+      this.points.push(this.raw);
+      if (this.points.length >= 3) this._segment(this.points.length - 3);
+    }
+    this.raw = null;
     const n = this.points.length;
     if (n >= 2) this._segment(n - 2);
     this.points = [];

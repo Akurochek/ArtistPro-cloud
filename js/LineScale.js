@@ -17,6 +17,7 @@
 // src: w × h RGBA; k: how many times bigger (> 1). -> Uint8ClampedArray
 // (round(w·k) × round(h·k))
 export function smoothUp(src, w, h, k) {
+  src = soften(src, w, h);
   const W = Math.max(1, Math.round(w * k));
   const H = Math.max(1, Math.round(h * k));
   const out = new Uint8ClampedArray(W * H * 4);
@@ -87,6 +88,53 @@ export function smoothUp(src, w, h, k) {
         out[o + 2] = src[j + 2];
       }
       out[o + 3] = alpha;
+    }
+  }
+  return out;
+}
+
+// a light 3×3 blur ([1 2 1]²/16, in premultiplied colour): irons out the
+// small wobble along a drawn line's edge (from the finger's stepped
+// positions and the joins between the stroke's pieces) before the edge is
+// rebuilt crisp — the edge stays where it was, only its waves go
+function soften(src, w, h) {
+  const n = w * h;
+  // premultiplied, as floats
+  const p = new Float32Array(n * 4);
+  for (let i = 0, j = 0; i < n; i++, j += 4) {
+    const a = src[j + 3];
+    if (!a) continue;
+    const f = a / 255;
+    p[j] = src[j] * f;
+    p[j + 1] = src[j + 1] * f;
+    p[j + 2] = src[j + 2] * f;
+    p[j + 3] = a;
+  }
+  const tmp = new Float32Array(n * 4);
+  // across
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const j = (y * w + x) * 4;
+      const l = x > 0 ? j - 4 : j;
+      const r = x < w - 1 ? j + 4 : j;
+      for (let c = 0; c < 4; c++) tmp[j + c] = (p[l + c] + 2 * p[j + c] + p[r + c]) * 0.25;
+    }
+  }
+  // down, back to plain RGBA
+  const out = new Uint8ClampedArray(n * 4);
+  const row = w * 4;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const j = (y * w + x) * 4;
+      const u = y > 0 ? j - row : j;
+      const d = y < h - 1 ? j + row : j;
+      const a = (tmp[u + 3] + 2 * tmp[j + 3] + tmp[d + 3]) * 0.25;
+      if (a < 0.5) continue;
+      const f = 255 / a;
+      out[j] = (tmp[u] + 2 * tmp[j] + tmp[d]) * 0.25 * f;
+      out[j + 1] = (tmp[u + 1] + 2 * tmp[j + 1] + tmp[d + 1]) * 0.25 * f;
+      out[j + 2] = (tmp[u + 2] + 2 * tmp[j + 2] + tmp[d + 2]) * 0.25 * f;
+      out[j + 3] = a;
     }
   }
   return out;

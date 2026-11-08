@@ -16,7 +16,7 @@ const SETTLE_MS = 160;
 export const SMOOTH_FROM = 1.8;
 const MAX_K = 4;
 // the rebuilt picture's size, all layers together (memory)
-const MAX_OUT_PX = 5_000_000;
+const MAX_OUT_PX = 9_000_000;
 
 export class SmoothZoom {
   constructor(invalidate) {
@@ -46,8 +46,8 @@ export class SmoothZoom {
       && e.rect.x0 <= need.x0 && e.rect.y0 <= need.y0 && e.rect.x1 >= need.x1 && e.rect.y1 >= need.y1;
     if (fits) return e;
     // the visible part and a margin round it
-    const mw = Math.round((need.x1 - need.x0) * 0.3);
-    const mh = Math.round((need.y1 - need.y0) * 0.3);
+    const mw = Math.round((need.x1 - need.x0) * 0.15);
+    const mh = Math.round((need.y1 - need.y0) * 0.15);
     const rect = {
       x0: Math.max(0, need.x0 - mw),
       y0: Math.max(0, need.y0 - mh),
