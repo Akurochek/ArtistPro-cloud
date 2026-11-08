@@ -57,7 +57,11 @@ export class SmoothZoom {
       x1: Math.min(layer.pixelWidth, need.x1 + mw),
       y1: Math.min(layer.pixelHeight, need.y1 + mh),
     };
-    this.wanted.set(layer, { frame, version: frame.version, k, rect });
+    // still covering the screen at this zoom: only the part drawn on is redone
+    const covers = stale && e.k === k && e.rect.x0 <= need.x0 && e.rect.y0 <= need.y0 && e.rect.x1 >= need.x1 && e.rect.y1 >= need.y1;
+    this.wanted.set(layer, covers
+      ? { frame, version: frame.version, k, rect: e.rect, patch: e }
+      : { frame, version: frame.version, k, rect });
     this._schedule();
     // (the old one still fits this frame, a bit off: better than squares)
     if (stale) return e;
@@ -110,6 +114,74 @@ export class SmoothZoom {
     this.timer = setTimeout(() => this._run(), SETTLE_MS);
   }
 
+  // the stored pixels of rect (stored px) of frame, as RGBA
+  _read(frame, rect) {
+    const w = rect.x1 - rect.x0;
+    const h = rect.y1 - rect.y0;
+    const src = document.createElement('canvas');
+    src.width = w;
+    src.height = h;
+    const sx = src.getContext('2d', { willReadFrequently: true });
+    for (const t of frame.tiles.values()) {
+      if (!t.canvas) continue;
+      const x = t.tx * TILE - rect.x0;
+      const y = t.ty * TILE - rect.y0;
+      if (x >= w || y >= h || x + TILE <= 0 || y + TILE <= 0) continue;
+      sx.drawImage(t.canvas, x, y);
+    }
+    const data = sx.getImageData(0, 0, w, h).data;
+    src.width = src.height = 0;
+    return data;
+  }
+
+  // only the part drawn on since (e.dirty) redone and put into the smooth
+  // picture there — a few pixels round it are worked out too (what the
+  // edge rebuild looks at), so it joins up exactly. false: not possible
+  // (the picture changed meanwhile) — then it's all redone
+  async _patch(layer, job) {
+    const e = job.patch;
+    const { frame } = job;
+    if (this.entries.get(layer) !== e || !e.dirty || !e.kOut || e.notedVersion !== frame.version) return false;
+    const t0 = performance.now();
+    const k = e.kOut;
+    const M = 4;
+    const d = e.dirty;
+    const inner = {
+      x0: Math.max(e.rect.x0, d.x0 - 1), y0: Math.max(e.rect.y0, d.y0 - 1),
+      x1: Math.min(e.rect.x1, d.x1 + 1), y1: Math.min(e.rect.y1, d.y1 + 1),
+    };
+    if (inner.x1 <= inner.x0 || inner.y1 <= inner.y0) {
+      e.version = frame.version;
+      e.dirty = null;
+      return true;
+    }
+    const r = {
+      x0: Math.max(e.rect.x0, inner.x0 - M), y0: Math.max(e.rect.y0, inner.y0 - M),
+      x1: Math.min(e.rect.x1, inner.x1 + M), y1: Math.min(e.rect.y1, inner.y1 + M),
+    };
+    const w = r.x1 - r.x0;
+    const h = r.y1 - r.y0;
+    const version = frame.version;
+    const data = this._read(frame, r);
+    const out = await compute('smoothUp', { data: data.buffer, w, h, k }, [data.buffer]);
+    // drawn on again meanwhile, or replaced: try again (more dirt noted by then)
+    if (this.entries.get(layer) !== e) return true;
+    if (frame.version !== version) {
+      this.wanted.set(layer, { ...job, version: frame.version });
+      return true;
+    }
+    e.canvas.getContext('2d').putImageData(
+      new ImageData(new Uint8ClampedArray(out.data), out.W, out.H),
+      (r.x0 - e.rect.x0) * k, (r.y0 - e.rect.y0) * k,
+      (inner.x0 - r.x0) * k, (inner.y0 - r.y0) * k, (inner.x1 - inner.x0) * k, (inner.y1 - inner.y0) * k,
+    );
+    e.version = version;
+    e.dirty = null;
+    e.notedVersion = undefined;
+    perf('smooth-patch', t0, { w, h, k });
+    return true;
+  }
+
   async _run() {
     this.timer = 0;
     if (this.busy) {
@@ -124,6 +196,9 @@ export class SmoothZoom {
       const share = MAX_OUT_PX / jobs.length;
       for (const [layer, job] of jobs) {
         const t0 = performance.now();
+        if (job.patch) {
+          if (await this._patch(layer, job)) continue;
+        }
         const { frame, rect } = job;
         let k = job.k;
         const w = rect.x1 - rect.x0;
@@ -156,7 +231,7 @@ export class SmoothZoom {
         canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(r.data), r.W, r.H), 0, 0);
         const old = this.entries.get(layer);
         if (old) old.canvas.width = old.canvas.height = 0;
-        this.entries.set(layer, { frame, version: job.version, k: job.k, rect, canvas });
+        this.entries.set(layer, { frame, version: job.version, k: job.k, kOut: k, rect, canvas });
         perf('smooth-zoom', t0, { w, h, k });
       }
     } finally {
