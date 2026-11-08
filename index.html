@@ -61,16 +61,20 @@
       <div id="layerStack"></div>
 
       <div id="selectionBar" class="selection-bar">
+        <button data-icon="x" id="cancelSelBtn" class="icon-btn small" title="Отмена — вернуть как было"></button>
+        <button data-icon="squares-unite" id="selModeBtn" class="icon-btn small sel-mode-btn" title="Следующая обводка добавляет к выделению"></button>
         <button data-icon="copy" id="copySelBtn" class="icon-btn small" title="Копировать"></button>
         <button data-icon="scissors" id="cutSelBtn" class="icon-btn small" title="Вырезать"></button>
-        <button data-icon="flip-horizontal-2" id="flipHSelBtn" class="icon-btn small" title="Отразить слева направо"></button>
-        <button data-icon="flip-vertical-2" id="flipVSelBtn" class="icon-btn small" title="Отразить сверху вниз"></button>
-        <button data-icon="distort" id="warpSelBtn" class="icon-btn small" title="Трансформация: тянуть за углы и стороны"></button>
-        <button data-icon="clapperboard" id="tweenBtn" class="icon-btn small" title="Твининг: А → Б"></button>
-        <button data-icon="box" id="makeObjectBtn" class="icon-btn small" title="Сделать объектом — движение по ключам"></button>
-        <button data-icon="squares-unite" id="selModeBtn" class="icon-btn small sel-mode-btn" title="Следующая обводка добавляет к выделению"></button>
-        <button data-icon="x" id="cancelSelBtn" class="icon-btn small" title="Отмена — вернуть как было"></button>
+        <button data-icon="clapperboard" id="tweenBtn" class="icon-btn small" title="Движение: А → Б"></button>
+        <button data-icon="ellipsis" id="selMoreBtn" class="icon-btn small" title="Ещё"></button>
         <button data-icon="check" id="deselectSelBtn" class="icon-btn small sel-done-btn" title="Готово"></button>
+        <!-- rarely used: under "⋯", with words -->
+        <div id="selMoreMenu" class="more-menu sel-more-menu">
+          <button data-icon="flip-horizontal-2" id="flipHSelBtn" class="menu-item"><span>Отразить слева направо</span></button>
+          <button data-icon="flip-vertical-2" id="flipVSelBtn" class="menu-item"><span>Отразить сверху вниз</span></button>
+          <button data-icon="distort" id="warpSelBtn" class="menu-item"><span>Трансформация</span></button>
+          <button data-icon="box" id="makeObjectBtn" class="menu-item"><span>Сделать объектом</span></button>
+        </div>
       </div>
 
       <!-- frames picked on the strip (held): what to do with them -->

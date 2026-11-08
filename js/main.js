@@ -60,6 +60,8 @@ const warpSelBtn = document.getElementById('warpSelBtn');
 const cutSelBtn = document.getElementById('cutSelBtn');
 const tweenBtn = document.getElementById('tweenBtn');
 const makeObjectBtn = document.getElementById('makeObjectBtn');
+const selMoreBtn = document.getElementById('selMoreBtn');
+const selMoreMenu = document.getElementById('selMoreMenu');
 const objectBarEl = document.getElementById('objectBar');
 const objectHintEl = document.getElementById('objectHint');
 const objectEaseBtn = document.getElementById('objectEaseBtn');
@@ -693,12 +695,13 @@ export async function startEditor(choice) {
   function updateSelectionBar() {
     const floating = Boolean(floatingFragment);
     const draft = Boolean(selection) && !floating;
-    for (const b of [copySelBtn, cutSelBtn, flipHSelBtn, flipVSelBtn, warpSelBtn, tweenBtn, makeObjectBtn]) {
+    for (const b of [copySelBtn, cutSelBtn, flipHSelBtn, flipVSelBtn, warpSelBtn, tweenBtn, makeObjectBtn, selMoreBtn]) {
       // (while transforming: only ✕ and ✓)
       const show = floating && !warp && !(b === warpSelBtn && motionEdit);
       b.disabled = !show;
       b.style.display = show ? '' : 'none';
     }
+    if (!floating || warp) selMoreMenu.classList.remove('open');
     selModeBtn.style.display = draft ? '' : 'none';
     setIcon(selModeBtn, lassoMode === 'sub' ? 'squares-subtract' : 'squares-unite');
     selModeBtn.classList.toggle('sub', lassoMode === 'sub');
@@ -2468,6 +2471,14 @@ export async function startEditor(choice) {
 
   // "⋯": the menu of what's used now and then — closed by picking from it
   // or by a touch anywhere else
+  // the selection's "⋯": flip, transform, make an object
+  selMoreBtn.addEventListener('click', () => selMoreMenu.classList.toggle('open'));
+  selMoreMenu.addEventListener('click', e => {
+    if (e.target.closest('.menu-item')) selMoreMenu.classList.remove('open');
+  });
+  document.addEventListener('pointerdown', e => {
+    if (selMoreMenu.classList.contains('open') && !e.target.closest('#selMoreMenu, #selMoreBtn')) selMoreMenu.classList.remove('open');
+  }, true);
   const moreBtn = document.getElementById('moreBtn');
   const moreMenu = document.getElementById('moreMenu');
   moreBtn.addEventListener('click', () => moreMenu.classList.toggle('open'));
