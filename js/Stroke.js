@@ -58,18 +58,75 @@ function segmentControls(p0, p1, p2, p3) {
 // can touch ({ x0, y0, x1, y1 }); draw(ctx) draws it on a context in
 // document units with the stroke's color / blend mode already set (it may
 // be called once per tile the box spans).
+// widths this close (4%) are drawn as one: pieces of one width make one
+// shape, so their soft edges don't add up where they meet
+const widthKey = w => Math.round(Math.log(Math.max(0.05, w)) / Math.log(1.04));
+const widthOf = key => Math.pow(1.04, key);
+
 export class StrokeRenderer {
-  constructor(paint) {
+  // whole: each new piece redraws the stroke there as one shape over what
+  // was under it before the stroke — paint(box, draw) is then told
+  // (box.redraw) to put that back first (the caller knows it). Without it
+  // pieces are drawn one over another and their soft edges add up at the
+  // joins: a small bump on the edge at each one.
+  constructor(paint, { whole = false } = {}) {
     this.paint = paint;
+    this.whole = whole;
     this.points = [];
+    this.segs = [];
     this.baseWidth = 1;
     // set: every piece this wide, whatever the pressure (fill borders)
     this.fixedWidth = null;
   }
 
+  // every piece near box (document units) as one shape per width, in order
+  _drawAll(ctx, box) {
+    // (a little past the box: the caller puts back a pixel or two more)
+    const x0 = box.x0 - 3;
+    const y0 = box.y0 - 3;
+    const x1 = box.x1 + 3;
+    const y1 = box.y1 + 3;
+    const near = this.segs.filter(s => s.box.x0 <= x1 && s.box.x1 >= x0 && s.box.y0 <= y1 && s.box.y1 >= y0);
+    let key = null;
+    let prev = null;
+    const flush = () => {
+      if (key !== null) {
+        ctx.lineWidth = widthOf(key);
+        ctx.stroke();
+      }
+    };
+    for (const s of near) {
+      if (s.key !== key) {
+        flush();
+        key = s.key;
+        ctx.beginPath();
+        prev = null;
+      }
+      if (s.dot) {
+        ctx.moveTo(s.p.x, s.p.y);
+        ctx.lineTo(s.p.x + 0.001, s.p.y);
+        prev = null;
+        continue;
+      }
+      if (prev !== s.i - 1) ctx.moveTo(s.p1.x, s.p1.y);
+      ctx.bezierCurveTo(s.c1.x, s.c1.y, s.c2.x, s.c2.y, s.p2.x, s.p2.y);
+      prev = s.i;
+    }
+    flush();
+  }
+
   begin(point, baseWidth) {
     this.points = [point];
     this.raw = point;
+    this.segs = [];
+    if (this.whole) {
+      const w = this.fixedWidth ?? baseWidth * point.pressure;
+      const m = w / 2 + 2;
+      const box = { x0: point.x - m, y0: point.y - m, x1: point.x + m, y1: point.y + m, redraw: true };
+      this.segs.push({ dot: true, p: point, key: widthKey(w), i: -10, box });
+      this.paint(box, ctx => this._drawAll(ctx, box));
+      return;
+    }
     this.baseWidth = baseWidth;
     const radius = (this.fixedWidth ?? baseWidth * point.pressure) / 2;
     const m = radius + 1;
@@ -115,6 +172,12 @@ export class StrokeRenderer {
     const xs = [p1.x, c1.x, c2.x, p2.x];
     const ys = [p1.y, c1.y, c2.y, p2.y];
     const box = { x0: Math.min(...xs) - m, y0: Math.min(...ys) - m, x1: Math.max(...xs) + m, y1: Math.max(...ys) + m };
+    if (this.whole) {
+      box.redraw = true;
+      this.segs.push({ p1, c1, c2, p2, key: widthKey(lineWidth), i, box });
+      this.paint(box, ctx => this._drawAll(ctx, box));
+      return;
+    }
     this.paint(box, ctx => {
       ctx.lineWidth = lineWidth;
       ctx.beginPath();

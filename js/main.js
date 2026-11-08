@@ -1957,10 +1957,29 @@ export async function startEditor(choice) {
     const strokeSize = guide ? (guideErase ? toolSizes.eraser : GUIDE_WIDTH) : size;
     // each piece of the stroke: save what's under it for undo, then draw
     // it on every tile it crosses (erasing never adds tiles)
+    // the stroke is redrawn as one shape over what was under it (its tiles
+    // as they were before it — the undo copies), so its pieces' soft
+    // edges don't add up at the joins
+    const before = history.pendingTiles;
     strokeRenderer = new StrokeRenderer((box, draw) => {
       const rect = dirtyPx(layer, box, 1);
       history.touch(rect);
-      frame.drawWith(rect, ctx => {
+      frame.drawWith(rect, (ctx, ox, oy) => {
+        if (box.redraw) {
+          // only inside rect: put back what was there before the stroke
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.beginPath();
+          ctx.rect(rect.x - ox, rect.y - oy, rect.w, rect.h);
+          ctx.clip();
+          const snap = before?.get(`${ox / TILE},${oy / TILE}`);
+          if (snap?.canvas) {
+            ctx.globalCompositeOperation = 'copy';
+            ctx.drawImage(snap.canvas, 0, 0);
+          } else {
+            ctx.clearRect(rect.x - ox, rect.y - oy, rect.w, rect.h);
+          }
+          ctx.setTransform(layer.dpr, 0, 0, layer.dpr, -ox, -oy);
+        }
         ctx.strokeStyle = strokeColor;
         ctx.fillStyle = strokeColor;
         ctx.globalCompositeOperation = erase ? 'destination-out' : 'source-over';
@@ -1969,6 +1988,7 @@ export async function startEditor(choice) {
         draw(ctx);
       }, { create: !erase });
     });
+    strokeRenderer.whole = Boolean(before);
     strokeRenderer.fixedWidth = guide ? strokeSize : null;
     strokeRenderer.begin(docPointFromEvent(e), strokeSize);
     trackDrawRing(e);
