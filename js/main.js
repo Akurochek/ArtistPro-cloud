@@ -559,6 +559,12 @@ export async function startEditor(choice) {
   } catch {
     // nothing remembered — the defaults
   }
+  // brush sizes 1…400; the slider goes by ratio (each step the same
+  // fraction bigger), so the thin sizes get as much of it as the thick ones
+  const SIZE_MIN = 1;
+  const SIZE_MAX = 1500;
+  const sliderToSize = p => Math.round(SIZE_MIN * Math.pow(SIZE_MAX / SIZE_MIN, p / 1000));
+  const sizeToSlider = s => Math.round((1000 * Math.log(s / SIZE_MIN)) / Math.log(SIZE_MAX / SIZE_MIN));
   const validSize = v => (Number.isFinite(v) && v > 0 ? v : null);
   let color = /^#[0-9a-f]{6}$/i.test(savedBrush.color) ? savedBrush.color : '#111111';
   // brush and eraser each keep their own size; the slider edits the one in use
@@ -2158,7 +2164,8 @@ export async function startEditor(choice) {
 
   function flashBrushRing() {
     const rect = canvasWrap.getBoundingClientRect();
-    placeBrushRing(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    // the whole size (a full press), in the middle of the canvas area
+    placeBrushRing(rect.left + rect.width / 2, rect.top + rect.height / 2, 1);
     brushRing.classList.add('show');
     clearTimeout(ringFadeTimer);
     ringFadeTimer = setTimeout(() => {
@@ -2653,13 +2660,13 @@ export async function startEditor(choice) {
 
   // the size controls showing `size`
   function showSize() {
-    sizeSlider.value = String(size);
+    sizeSlider.value = String(sizeToSlider(size));
     sizeLabel.textContent = String(size);
     for (const b of sizePresetBtns) b.classList.toggle('active', Number(b.dataset.size) === size);
   }
 
   function setSize(next) {
-    size = Math.max(Number(sizeSlider.min), Math.min(Number(sizeSlider.max), next));
+    size = Math.max(SIZE_MIN, Math.min(SIZE_MAX, Math.round(next)));
     toolSizes[drawTool] = size;
     showSize();
     rememberBrush();
@@ -2667,10 +2674,10 @@ export async function startEditor(choice) {
     if (polyPoints.length) drawSelectionOutline();
   }
   // as remembered (within what the slider allows)
-  size = Math.max(Number(sizeSlider.min), Math.min(Number(sizeSlider.max), size));
+  size = Math.max(SIZE_MIN, Math.min(SIZE_MAX, size));
   showSize();
   showColor();
-  sizeSlider.addEventListener('input', e => setSize(Number(e.target.value)));
+  sizeSlider.addEventListener('input', e => setSize(sliderToSize(Number(e.target.value))));
   for (const b of sizePresetBtns) b.addEventListener('click', () => setSize(Number(b.dataset.size)));
 
   playBtn.addEventListener('click', () => {
