@@ -74,19 +74,5 @@ function wrap(x) {
     return { data, width: W, height: H, x: x0, y: y0 };
   }
 
-  // js/LineScale.js smoothUp: w × h RGBA -> round(w·k) × round(h·k) RGBA
-  function smoothUp(src, w, h, k) {
-    const W = Math.max(1, Math.round(w * k));
-    const H = Math.max(1, Math.round(h * k));
-    const ps = put(src);
-    const size = W * H * 4;
-    const po = x.alloc(size);
-    x.smooth_up(ps, w, h, k, po, W, H);
-    const out = new Uint8ClampedArray(u8().slice(po, po + size).buffer);
-    x.dealloc(ps, src.length);
-    x.dealloc(po, size);
-    return out;
-  }
-
-  return { hashBytes, floodFillPixels, warpPixels, smoothUp };
+  return { hashBytes, floodFillPixels, warpPixels };
 }

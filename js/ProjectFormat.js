@@ -138,8 +138,6 @@ export async function recordToDisk(record) {
     end: record.endTime ?? null,
     // where it starts (null: at 0)
     start: record.startTime ?? null,
-    // smooth lines when zoomed in
-    smoothZoom: record.smoothZoom ?? true,
     activeLayerIndex: record.activeLayerIndex ?? 0,
     background: {
       mode: record.backgroundMode || 'color',
@@ -202,7 +200,6 @@ export async function diskToRecord(json, getFile) {
     playhead: json.playhead ?? 0,
     endTime: json.end ?? null,
     startTime: json.start ?? null,
-    smoothZoom: json.smoothZoom ?? true,
     backgroundMode: json.background?.mode || 'color',
     backgroundColor: json.background?.color || '#ffffff',
     backgroundImageBlob: json.background?.image ? await get(json.background.image) : null,

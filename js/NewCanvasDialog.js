@@ -12,13 +12,6 @@ export function openNewCanvasDialog() {
   const heightInput = document.getElementById('canvasHeightInput');
   const createBtn = document.getElementById('createCanvasBtn');
   const cancelBtn = document.getElementById('cancelCanvasBtn');
-  const smoothInput = document.getElementById('smoothZoomInput');
-  // as chosen last time
-  try {
-    smoothInput.checked = localStorage.getItem('artist-smooth-zoom') !== 'off';
-  } catch {
-    smoothInput.checked = true;
-  }
 
   presetsWrap.innerHTML = '';
   for (const preset of PRESETS) {
@@ -45,12 +38,7 @@ export function openNewCanvasDialog() {
     function onCreate() {
       const w = Math.min(6000, Math.max(64, Math.round(Number(widthInput.value) || 1080)));
       const h = Math.min(6000, Math.max(64, Math.round(Number(heightInput.value) || 1920)));
-      try {
-        localStorage.setItem('artist-smooth-zoom', smoothInput.checked ? 'on' : 'off');
-      } catch {
-        // not remembered — still applies to this project
-      }
-      finish({ width: w, height: h, smooth: smoothInput.checked });
+      finish({ width: w, height: h });
     }
     function onCancel() {
       finish(null);

@@ -2,19 +2,7 @@
 // on the page itself when there's no worker (Compute.js). Each op takes
 // plain data and returns { result, transfer } (buffers handed over, not copied).
 
-import { smoothUp } from './LineScale.js';
-
 export const OPS = {
-  // smooth lines bigger (zoomed in): args { data (RGBA ArrayBuffer), w, h, k }
-  // -> { data (ArrayBuffer), W, H }
-  smoothUp({ data, w, h, k }, impl) {
-    const out = (impl.smoothUp ?? smoothUp)(new Uint8ClampedArray(data), w, h, k);
-    const W = Math.max(1, Math.round(w * k));
-    const H = Math.max(1, Math.round(h * k));
-    return { result: { data: out.buffer, W, H }, transfer: [out.buffer] };
-  },
-
-
   // args: { data (RGBA ArrayBuffer), width, height, x, y, color [r,g,b,a],
   // walls (ArrayBuffer | null), seep, grow } -> { box, filled (ArrayBuffer) } | null
   fill({ data, width, height, x, y, color, walls, seep, grow }, impl) {

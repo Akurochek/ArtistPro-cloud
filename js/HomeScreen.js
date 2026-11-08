@@ -140,7 +140,7 @@ export async function showHomeScreen(onShown = null) {
       if (!result) continue;
       homeScreenEl.style.display = 'none';
       appEl.style.display = '';
-      return { mode: 'new', width: result.width, height: result.height, smooth: result.smooth };
+      return { mode: 'new', width: result.width, height: result.height };
     }
     let project;
     try {

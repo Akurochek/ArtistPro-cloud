@@ -65,7 +65,6 @@
       <button data-icon="share" id="exportBtn" class="menu-item"><span>Экспорт</span></button>
       <button data-icon="save" id="saveBtn" class="menu-item"><span>Сохранить</span></button>
       <button data-icon="scan" id="fitViewBtn" class="menu-item"><span>Вписать холст</span></button>
-      <button data-icon="spline" id="smoothZoomBtn" class="menu-item"><span>Гладкие линии при приближении</span></button>
       <button data-icon="brush-cleaning" id="clearBtn" class="menu-item"><span>Очистить слой</span></button>
       <div class="menu-sep"></div>
       <button data-icon="house" id="homeBtn" class="menu-item"><span>К проектам</span></button>
@@ -221,11 +220,6 @@
           <input type="number" id="canvasHeightInput" min="64" max="6000" value="1920">
         </label>
       </div>
-      <!-- zoomed in: lines rebuilt smooth instead of squares (can be changed later in "⋯") -->
-      <label class="smooth-choice">
-        <input type="checkbox" id="smoothZoomInput" checked>
-        <span>Гладкие линии при приближении<small>без квадратиков-пикселей; можно поменять потом в «⋯»</small></span>
-      </label>
       <button id="createCanvasBtn" class="primary-btn">Создать</button>
       <button id="cancelCanvasBtn" class="secondary-btn">Отмена</button>
     </div>

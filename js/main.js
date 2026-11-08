@@ -137,9 +137,6 @@ export async function startEditor(choice) {
   layerStack.style.marginTop = `${-docHeight / 2}px`;
 
   const layerManager = new LayerManager(layerStack);
-  // smooth lines when zoomed in: chosen when the project was made (older
-  // projects: on)
-  layerManager.smoothZoom = choice.mode === 'open' ? (choice.project.smoothZoom ?? true) : (choice.smooth ?? true);
   const history = new History();
   const view = new ViewTransform(docWidth, docHeight);
 
@@ -189,7 +186,6 @@ export async function startEditor(choice) {
       playhead: layerManager.playhead,
       endTime: layerManager.endTime,
       startTime: layerManager.startTime,
-      smoothZoom: layerManager.smoothZoom,
       backgroundMode: layerManager.backgroundMode,
       backgroundColor: layerManager.backgroundColor,
       backgroundImageBlob: layerManager.backgroundMode === 'image' ? layerManager.backgroundImageBlob : null,
@@ -1964,8 +1960,6 @@ export async function startEditor(choice) {
     strokeRenderer = new StrokeRenderer((box, draw) => {
       const rect = dirtyPx(layer, box, 1);
       history.touch(rect);
-      const vBefore = frame.version;
-      const noteSmooth = () => { if (!guide) display.smooth.noteChange(layer, frame, rect, vBefore); };
       frame.drawWith(rect, (ctx, ox, oy) => {
         if (box.redraw) {
           // only inside rect: put back what was there before the stroke
@@ -1989,7 +1983,6 @@ export async function startEditor(choice) {
         ctx.lineJoin = 'round';
         draw(ctx);
       }, { create: !erase });
-      noteSmooth();
     });
     strokeRenderer.whole = Boolean(before);
     strokeRenderer.fixedWidth = guide ? strokeSize : null;
@@ -2030,10 +2023,7 @@ export async function startEditor(choice) {
     strokeRenderer = null;
     drawPointerId = null;
     const layer = layerManager.activeLayer;
-    const committed = history.pendingFrame;
-    const vBefore = committed?.version;
     history.commit();
-    if (layer && committed) display.smooth.followVersion(layer, committed, vBefore);
     if (layer) {
       layersPanel.refreshThumbnail(layer);
       timeline.refreshThumbnail(layer, layer.currentFrameIndex);
@@ -2327,7 +2317,6 @@ export async function startEditor(choice) {
     if (!playTimer) return;
     clearInterval(playTimer);
     playTimer = null;
-    display.playing = false; // smooth lines again
     // back to full frames: every layer's frame decoded again — its preview
     // shown till then (Display) — and the previews dropped once they all are
     const wasPreview = previewSizeNow();
@@ -2563,21 +2552,6 @@ export async function startEditor(choice) {
   });
 
   fitViewBtn.addEventListener('click', fitView);
-  // smooth lines when zoomed in: on / off for this project
-  const smoothZoomBtn = document.getElementById('smoothZoomBtn');
-  const showSmoothZoom = () => {
-    smoothZoomBtn.classList.toggle('active', layerManager.smoothZoom);
-    smoothZoomBtn.querySelector('span').textContent = layerManager.smoothZoom
-      ? 'Гладкие линии при приближении: вкл'
-      : 'Гладкие линии при приближении: выкл';
-  };
-  showSmoothZoom();
-  smoothZoomBtn.addEventListener('click', () => {
-    layerManager.smoothZoom = !layerManager.smoothZoom;
-    showSmoothZoom();
-    display.invalidate();
-    scheduleSave();
-  });
 
   // "⋯": the menu of what's used now and then — closed by picking from it
   // or by a touch anywhere else
@@ -2797,7 +2771,6 @@ export async function startEditor(choice) {
     display.invalidate(); // no onion skin while playing
 
     playStats = { t0: performance.now(), last: performance.now(), ticks: 0 };
-    display.playing = true; // (no smooth lines while playing)
     playTimer = setInterval(() => {
       const tt = performance.now();
       // how late the tick came (should be every 83 ms)
