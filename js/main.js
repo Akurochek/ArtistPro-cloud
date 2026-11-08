@@ -103,14 +103,12 @@ const onionBtn = document.getElementById('onionBtn');
 const layerColorsBtn = document.getElementById('layerColorsBtn');
 const removeFrameBtn = document.getElementById('removeFrameBtn');
 const addFrameBtn = document.getElementById('addFrameBtn');
-const shiftLeftBtn = document.getElementById('shiftLeftBtn');
 const framesBarEl = document.getElementById('framesBar');
 const framesCountEl = document.getElementById('framesCount');
 const framesDoneBtn = document.getElementById('framesDoneBtn');
 const framesCopyBtn = document.getElementById('framesCopyBtn');
 const pasteFramesBtn = document.getElementById('pasteFramesBtn');
 const framesDelBtn = document.getElementById('framesDelBtn');
-const shiftRightBtn = document.getElementById('shiftRightBtn');
 const timelineBarEl = document.getElementById('timelineBar');
 const exportBtn = document.getElementById('exportBtn');
 
@@ -2775,29 +2773,6 @@ export async function startEditor(choice) {
     updateHistoryButtons();
   });
 
-  // ‹‹ / ››: the selected frame and every frame after it move one tick
-  // left / right (on an empty stretch: the frames after it). Left only
-  // into an empty tick — never over a frame or before the start of time
-  function shiftFrames(dir) {
-    stopPlayback();
-    const layer = layerManager.activeLayer;
-    if (!layer || layer.kind === 'object') return;
-    const items = placedFrames(layer);
-    const onFrame = !layer.ended && !isGap(layer.currentFrame);
-    const pivot = onFrame
-      ? items.find(it => it.frame === layer.currentFrame).t
-      : items.find(it => it.t >= layerManager.playhead)?.t;
-    if (pivot == null) return;
-    if (dir < 0 && (pivot < 1 || !freeAt(items.filter(it => it.t < pivot), pivot - 1, 1))) return;
-    for (const it of items) if (it.t >= pivot) it.t += dir;
-    applyLayout(layer, layoutOf(layer, items, pivot + dir));
-    if (onFrame) layerManager.setPlayhead(pivot + dir);
-    else layer.syncToTime(layerManager.playhead);
-    layersPanel.render();
-    timeline.render();
-    renderOnionSkin();
-    updateHistoryButtons();
-  }
   // ---- frames picked together on the strip (Timeline.multi) ----
 
   // where everything would be with the picked frames put down from tick
@@ -2907,8 +2882,6 @@ export async function startEditor(choice) {
   });
   framesBarEl.addEventListener('pointerdown', e => e.stopPropagation());
 
-  shiftLeftBtn.addEventListener('click', () => shiftFrames(-1));
-  shiftRightBtn.addEventListener('click', () => shiftFrames(1));
 
 
   // undo/redo may have to wait for a frame to decode — don't let a second
