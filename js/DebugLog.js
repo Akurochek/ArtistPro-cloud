@@ -155,13 +155,20 @@ export function setPerfContext(fn) {
 // stalls: the screen not refreshed for over 50 ms (a frame should take
 // ~16) — counted per second with what was going on, logged as `jank`
 let jank = null;
+// the page was hidden since the last frame: the next gap is that, not a stall
+let wasHidden = false;
+// longer than this the page was asleep (screen locked, app switched — not
+// always told), not stuck
+const ASLEEP_MS = 5000;
 function watchFrames() {
   let last = performance.now();
   const tick = now => {
     const gap = now - last;
     last = now;
+    const skip = wasHidden || gap > ASLEEP_MS;
+    wasHidden = false;
     // a hidden page doesn't refresh at all — that's not a stall
-    if (gap > 50 && document.visibilityState === 'visible') {
+    if (gap > 50 && !skip && document.visibilityState === 'visible') {
       let ctx = '';
       try {
         ctx = contextProvider ? contextProvider() : '';
@@ -220,6 +227,7 @@ for (const type of ['pointerup', 'click']) {
   }, true);
 }
 document.addEventListener('visibilitychange', () => {
+  wasHidden = true;
   dlog('visibility', { state: document.visibilityState });
   // the app may be killed in the background — keep what's not sent yet
   if (document.visibilityState === 'hidden') persist();

@@ -2313,6 +2313,12 @@ export async function startEditor(choice) {
     return size < TILE ? size : 0;
   }
 
+  // the app gone to the background (switched away, screen locked): the
+  // playback stops — it would only tick once a second there, for nothing
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') stopPlayback();
+  });
+
   function stopPlayback() {
     if (!playTimer) return;
     clearInterval(playTimer);
