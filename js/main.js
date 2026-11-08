@@ -107,8 +107,6 @@ const shiftLeftBtn = document.getElementById('shiftLeftBtn');
 const framesBarEl = document.getElementById('framesBar');
 const framesCountEl = document.getElementById('framesCount');
 const framesDoneBtn = document.getElementById('framesDoneBtn');
-const framesLeftBtn = document.getElementById('framesLeftBtn');
-const framesRightBtn = document.getElementById('framesRightBtn');
 const framesDupBtn = document.getElementById('framesDupBtn');
 const framesDelBtn = document.getElementById('framesDelBtn');
 const shiftRightBtn = document.getElementById('shiftRightBtn');
@@ -2796,33 +2794,44 @@ export async function startEditor(choice) {
   }
   // ---- frames picked together on the strip (Timeline.multi) ----
 
-  // the picked frames `ticks` along, the others where they are; refused
-  // (false) if one would land on another frame or before 0. One undo step
-  function moveFrames(layer, frames, ticks, push = false) {
-    const pick = new Set(frames);
-    let items = placedFrames(layer).map(it => (pick.has(it.frame) ? { ...it, t: it.t + ticks } : it));
-    if (items.some(it => it.t < 0)) {
-      timeline.render();
-      return false;
+  // the picked frames (as they lie, spacing kept) put down from tick `at`.
+  // Where that's free, they just go there; where it isn't, they go in and
+  // the frames from there on move right to make room (a frame they'd land
+  // in the middle of stays whole — they go right after it). `copies`:
+  // new frames to put down instead of moving the picked ones. One undo step
+  function putFrames(layer, picked, at, copies = null) {
+    const pick = new Set(picked.map(it => it.frame));
+    const first = picked[0].t;
+    const block = picked.map((it, i) => ({ frame: copies ? copies[i] : it.frame, off: it.t - first }));
+    const last = block[block.length - 1];
+    const span = last.off + last.frame.duration;
+    // what stays: everything (when copying) or everything but the picked
+    const others = placedFrames(layer).filter(it => copies || !pick.has(it.frame));
+    let t0 = Math.max(0, at);
+    const free = t => block.every(b => freeAt(others, t + b.off, b.frame.duration));
+    if (!free(t0)) {
+      const inside = others.find(o => o.t < t0 && o.t + o.frame.duration > t0);
+      if (inside) t0 = inside.t + inside.frame.duration;
+      for (const o of others) if (o.t >= t0) o.t += span;
     }
-    items.sort((a, b) => a.t - b.t || (pick.has(b.frame) ? 1 : -1));
-    for (let i = 1; i < items.length; i++) {
-      const end = items[i - 1].t + items[i - 1].frame.duration;
-      if (items[i].t >= end) continue;
-      // in the way: refused — or (to the right, push) moved along too
-      if (!push) {
-        timeline.render();
-        return false;
-      }
-      items[i] = { ...items[i], t: end };
-    }
+    const placed = block.map(b => ({ t: t0 + b.off, frame: b.frame }));
     const current = !layer.ended && !isGap(layer.currentFrame) ? layer.currentFrame : null;
+    const items = [...others, ...placed];
     applyLayout(layer, layoutOf(layer, items, layerManager.playhead));
     // the selected frame keeps being the selected one, wherever it went
-    const here = current && items.find(it => it.frame === current);
-    if (here) layerManager.setPlayhead(here.t);
+    // (copying: the first copy is)
+    const sel = copies ? placed[0] : current && items.find(it => it.frame === current);
+    if (sel) layerManager.setPlayhead(sel.t);
     afterFramesChanged(layer);
-    return true;
+    return placed;
+  }
+
+  // picked frames dragged `ticks` along — as one frame is
+  function moveFrames(layer, frames, ticks) {
+    const pick = new Set(frames);
+    const picked = placedFrames(layer).filter(it => pick.has(it.frame));
+    if (!picked.length) return;
+    putFrames(layer, picked, picked[0].t + ticks);
   }
 
   function afterFramesChanged(layer) {
@@ -2837,36 +2846,25 @@ export async function startEditor(choice) {
     const layer = layerManager.activeLayer;
     const set = timeline.multi;
     if (!layer || !set) return null;
-    return { layer, frames: placedFrames(layer).filter(it => set.has(it.frame)) };
+    const frames = placedFrames(layer).filter(it => set.has(it.frame));
+    return frames.length ? { layer, frames } : null;
   }
 
   framesDoneBtn.addEventListener('click', () => timeline.setMulti(null));
-  framesLeftBtn.addEventListener('click', () => {
-    const p = pickedFrames();
-    if (p) moveFrames(p.layer, p.frames.map(it => it.frame), -1);
-  });
-  // to the right, frames in the way move along
-  framesRightBtn.addEventListener('click', () => {
-    const p = pickedFrames();
-    if (p) moveFrames(p.layer, p.frames.map(it => it.frame), 1, true);
-  });
-  // copies of the picked frames right after the last of them, spaced as
-  // they are; whatever was after moves along to make room. The copies are
-  // picked then
+  // copies of the picked frames put down where the current frame is (the
+  // playhead: on a frame — from its start); what's there moves right.
+  // The copies are picked then
   framesDupBtn.addEventListener('click', () => {
     stopPlayback();
     const p = pickedFrames();
-    if (!p || !p.frames.length) return;
+    if (!p) return;
     const { layer, frames } = p;
-    const first = frames[0].t;
-    const last = frames[frames.length - 1];
-    const lastEnd = last.t + last.frame.duration;
-    const span = lastEnd - first;
-    const copies = frames.map(it => ({ t: it.t + span, frame: it.frame.copy(it.frame.duration) }));
-    const items = placedFrames(layer).map(it => (it.t >= lastEnd ? { ...it, t: it.t + span } : it));
-    applyLayout(layer, layoutOf(layer, [...items, ...copies], layerManager.playhead));
-    afterFramesChanged(layer);
-    timeline.setMulti(new Set(copies.map(c => c.frame)));
+    const t = layerManager.playhead;
+    const under = placedFrames(layer).find(it => it.t <= t && t < it.t + it.frame.duration);
+    const at = under ? under.t : t;
+    const copies = frames.map(it => it.frame.copy(it.frame.duration));
+    putFrames(layer, frames, at, copies);
+    timeline.setMulti(new Set(copies));
   });
   // the picked frames go (their places stay empty, as with one frame)
   framesDelBtn.addEventListener('click', () => {

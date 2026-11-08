@@ -671,9 +671,12 @@ export class Timeline {
       // a frame that isn't selected can't be resized — let the tap fall
       // through to the cell, which selects it
       if (layer !== this.layerManager.activeLayer || layer.ended || frameIndex !== layer.currentFrameIndex) return;
+      // frames being picked: a tap on it adds it / takes it off (the cell's job)
+      if (this.multi && this.multiLayer === layer) return;
       e.stopPropagation();
       e.preventDefault();
       const startX = e.clientX;
+      const downAt = performance.now();
       const startDuration = layer.frameDurationAt(frameIndex);
       handle.setPointerCapture(e.pointerId);
       cell.classList.add('resizing');
@@ -704,6 +707,15 @@ export class Timeline {
         handle.removeEventListener('pointercancel', onUp);
         tip.remove();
         cell.classList.remove('resizing');
+        // held without pulling: picked (as anywhere on the frame)
+        if (Math.abs(ev.clientX - startX) <= DRAG_THRESHOLD) {
+          cell.style.width = `${startDuration * this.pxPerTick}px`;
+          this._setBadge(cell, startDuration);
+          if (ev.type === 'pointerup' && e.pointerType !== 'mouse' && performance.now() - downAt >= SELECT_HOLD_MS) {
+            this._toggleMulti(layer, layer.frames[frameIndex]);
+          }
+          return;
+        }
         const d = liveDuration(ev.clientX - startX);
         if (d > startDuration && this.onStretch) {
           // longer: new frames (copies), each one can be changed on its own
@@ -720,12 +732,6 @@ export class Timeline {
     });
   }
 
-  // Moving a frame: only the selected frame can move — to any tick, the
-  // others staying where they are (see main.js moveFrameTo). With a finger it
-  // has to be pressed and held first (HOLD_MS) — that lifts it; a finger
-  // that moves before then scrolls the timeline instead. With a mouse a
-  // plain drag works. While dragged it moves a tick at a time; holding it
-  // near either edge of the timeline scrolls it.
   // A frame under the finger: a tap selects it (or, frames being picked,
   // adds it / takes it off). Held and moved: dragged to another tick — with
   // the other picked frames, if it's one of them. Held and let go where it
