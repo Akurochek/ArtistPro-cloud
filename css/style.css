@@ -3211,3 +3211,48 @@ input.tween-count {
 #layersBackdrop.show {
   pointer-events: none;
 }
+
+/* floating panels see-through (about half), with what's under them
+   blurred so their text and icons stay readable: layers, colour, tools,
+   the "⋯" menus, the action bars over the strip */
+#layersPanel,
+.color-panel,
+.more-menu,
+.selection-bar,
+.place-bar {
+  background: rgba(24, 24, 24, 0.5);
+  -webkit-backdrop-filter: blur(14px) saturate(1.2);
+  backdrop-filter: blur(14px) saturate(1.2);
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.layers-body {
+  background: rgba(0, 0, 0, 0.22);
+}
+
+.layers-side {
+  background: rgba(0, 0, 0, 0.25);
+}
+
+.color-tabs {
+  background: rgba(0, 0, 0, 0.25);
+  border-top-color: rgba(255, 255, 255, 0.06);
+}
+
+.color-sliders {
+  border-top-color: rgba(255, 255, 255, 0.06);
+}
+
+/* the action bars' buttons: lighter discs on the glass */
+.selection-bar .icon-btn.small:not(.sel-done-btn):not(.active) {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+/* on the glass over a white sheet: a soft shadow keeps light text readable */
+#layersPanel,
+.color-panel,
+.more-menu,
+.selection-bar,
+.place-bar {
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+}
