@@ -2463,3 +2463,9 @@ input.tween-count {
 #createCanvasBtn {
   min-height: 44px;
 }
+
+.menu-sep {
+  height: 1px;
+  margin: 4px 8px;
+  background: #2e2e2e;
+}
