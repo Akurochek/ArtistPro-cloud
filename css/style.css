@@ -2103,3 +2103,48 @@ svg.icon {
   pointer-events: none;
   z-index: 2;
 }
+
+/* frames picked together on the strip */
+#timelineBar .tl-frame-cell.picked .tl-strip {
+  box-shadow: inset 0 0 0 2px #6b98ff;
+}
+
+#timelineBar .tl-frame-cell.picked::after {
+  content: '✓';
+  position: absolute;
+  right: 6px;
+  top: 7px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #6b98ff;
+  color: #fff;
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+  pointer-events: none;
+}
+
+/* held: lifts a little; held long enough to pick: outlined */
+#timelineBar .tl-frame-cell.held {
+  transform: scale(0.94);
+  transition: transform 0.12s ease;
+}
+
+#timelineBar .tl-frame-cell.pick-ready .tl-strip {
+  box-shadow: inset 0 0 0 2px #6b98ff;
+}
+
+.frames-count {
+  min-width: 22px;
+  align-self: center;
+  text-align: center;
+  color: #ddd;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.frames-bar .icon-btn {
+  background: transparent;
+  color: #d0d0d0;
+}

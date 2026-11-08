@@ -104,6 +104,13 @@ const layerColorsBtn = document.getElementById('layerColorsBtn');
 const removeFrameBtn = document.getElementById('removeFrameBtn');
 const addFrameBtn = document.getElementById('addFrameBtn');
 const shiftLeftBtn = document.getElementById('shiftLeftBtn');
+const framesBarEl = document.getElementById('framesBar');
+const framesCountEl = document.getElementById('framesCount');
+const framesDoneBtn = document.getElementById('framesDoneBtn');
+const framesLeftBtn = document.getElementById('framesLeftBtn');
+const framesRightBtn = document.getElementById('framesRightBtn');
+const framesDupBtn = document.getElementById('framesDupBtn');
+const framesDelBtn = document.getElementById('framesDelBtn');
 const shiftRightBtn = document.getElementById('shiftRightBtn');
 const timelineBarEl = document.getElementById('timelineBar');
 const exportBtn = document.getElementById('exportBtn');
@@ -378,6 +385,15 @@ export async function startEditor(choice) {
     onFrameDrop: (layer, frameIndex, t) => {
       stopPlayback();
       moveFrameTo(layer, frameIndex, t);
+    },
+    // frames picked together (held on the strip): their own bar
+    onMultiChange: set => {
+      framesBarEl.classList.toggle('show', Boolean(set));
+      if (set) framesCountEl.textContent = String(set.size);
+    },
+    onGroupDrop: (layer, frames, ticks) => {
+      stopPlayback();
+      moveFrames(layer, frames, ticks);
     },
     onKeySelect: (layer, t) => {
       stopPlayback();
@@ -2778,6 +2794,93 @@ export async function startEditor(choice) {
     renderOnionSkin();
     updateHistoryButtons();
   }
+  // ---- frames picked together on the strip (Timeline.multi) ----
+
+  // the picked frames `ticks` along, the others where they are; refused
+  // (false) if one would land on another frame or before 0. One undo step
+  function moveFrames(layer, frames, ticks, push = false) {
+    const pick = new Set(frames);
+    let items = placedFrames(layer).map(it => (pick.has(it.frame) ? { ...it, t: it.t + ticks } : it));
+    if (items.some(it => it.t < 0)) {
+      timeline.render();
+      return false;
+    }
+    items.sort((a, b) => a.t - b.t || (pick.has(b.frame) ? 1 : -1));
+    for (let i = 1; i < items.length; i++) {
+      const end = items[i - 1].t + items[i - 1].frame.duration;
+      if (items[i].t >= end) continue;
+      // in the way: refused — or (to the right, push) moved along too
+      if (!push) {
+        timeline.render();
+        return false;
+      }
+      items[i] = { ...items[i], t: end };
+    }
+    const current = !layer.ended && !isGap(layer.currentFrame) ? layer.currentFrame : null;
+    applyLayout(layer, layoutOf(layer, items, layerManager.playhead));
+    // the selected frame keeps being the selected one, wherever it went
+    const here = current && items.find(it => it.frame === current);
+    if (here) layerManager.setPlayhead(here.t);
+    afterFramesChanged(layer);
+    return true;
+  }
+
+  function afterFramesChanged(layer) {
+    layersPanel.refreshThumbnail(layer);
+    layersPanel.render();
+    timeline.render();
+    renderOnionSkin();
+    updateHistoryButtons();
+  }
+
+  function pickedFrames() {
+    const layer = layerManager.activeLayer;
+    const set = timeline.multi;
+    if (!layer || !set) return null;
+    return { layer, frames: placedFrames(layer).filter(it => set.has(it.frame)) };
+  }
+
+  framesDoneBtn.addEventListener('click', () => timeline.setMulti(null));
+  framesLeftBtn.addEventListener('click', () => {
+    const p = pickedFrames();
+    if (p) moveFrames(p.layer, p.frames.map(it => it.frame), -1);
+  });
+  // to the right, frames in the way move along
+  framesRightBtn.addEventListener('click', () => {
+    const p = pickedFrames();
+    if (p) moveFrames(p.layer, p.frames.map(it => it.frame), 1, true);
+  });
+  // copies of the picked frames right after the last of them, spaced as
+  // they are; whatever was after moves along to make room. The copies are
+  // picked then
+  framesDupBtn.addEventListener('click', () => {
+    stopPlayback();
+    const p = pickedFrames();
+    if (!p || !p.frames.length) return;
+    const { layer, frames } = p;
+    const first = frames[0].t;
+    const last = frames[frames.length - 1];
+    const lastEnd = last.t + last.frame.duration;
+    const span = lastEnd - first;
+    const copies = frames.map(it => ({ t: it.t + span, frame: it.frame.copy(it.frame.duration) }));
+    const items = placedFrames(layer).map(it => (it.t >= lastEnd ? { ...it, t: it.t + span } : it));
+    applyLayout(layer, layoutOf(layer, [...items, ...copies], layerManager.playhead));
+    afterFramesChanged(layer);
+    timeline.setMulti(new Set(copies.map(c => c.frame)));
+  });
+  // the picked frames go (their places stay empty, as with one frame)
+  framesDelBtn.addEventListener('click', () => {
+    stopPlayback();
+    const p = pickedFrames();
+    if (!p) return;
+    const { layer } = p;
+    const gone = new Set(p.frames.map(it => it.frame));
+    applyLayout(layer, layoutOf(layer, placedFrames(layer).filter(it => !gone.has(it.frame)), layerManager.playhead));
+    timeline.setMulti(null, false);
+    afterFramesChanged(layer);
+  });
+  framesBarEl.addEventListener('pointerdown', e => e.stopPropagation());
+
   shiftLeftBtn.addEventListener('click', () => shiftFrames(-1));
   shiftRightBtn.addEventListener('click', () => shiftFrames(1));
 

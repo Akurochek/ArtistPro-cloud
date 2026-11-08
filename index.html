@@ -75,6 +75,16 @@
         <button data-icon="check" id="deselectSelBtn" class="icon-btn small sel-done-btn" title="Готово"></button>
       </div>
 
+      <!-- frames picked on the strip (held): what to do with them -->
+      <div id="framesBar" class="selection-bar frames-bar">
+        <button data-icon="x" id="framesDoneBtn" class="icon-btn small" title="Готово — снять выделение кадров"></button>
+        <span id="framesCount" class="frames-count">1</span>
+        <button data-icon="chevrons-left" id="framesLeftBtn" class="icon-btn small" title="Сдвинуть выделенные на 1 влево"></button>
+        <button data-icon="chevrons-right" id="framesRightBtn" class="icon-btn small" title="Сдвинуть выделенные на 1 вправо"></button>
+        <button data-icon="copy" id="framesDupBtn" class="icon-btn small" title="Дублировать выделенные (копии — сразу после)"></button>
+        <button data-icon="trash-2" id="framesDelBtn" class="icon-btn small" title="Удалить выделенные"></button>
+      </div>
+
       <div id="tweenBar" class="selection-bar tween-bar">
         <button data-icon="minus" id="tweenFewerBtn" class="icon-btn small" title="Меньше кадров"></button>
         <span id="tweenCount" class="tween-count" title="Кадров">8</span>

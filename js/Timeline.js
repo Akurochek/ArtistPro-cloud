@@ -6,6 +6,9 @@ const DEFAULT_ZOOM_INDEX = 3; // 40px per tick
 const THUMB_SIZE = 52;
 const DRAG_THRESHOLD = 8;
 const HOLD_MS = 250;
+// held this long and let go without moving: the frame is picked into a
+// selection of frames (shorter: an ordinary tap)
+const SELECT_HOLD_MS = 450;
 // a finger has to go this far sideways (and clearly more sideways than up
 // or down) before the frames scroll — brushing the timeline doesn't move it
 const SWIPE_START = 24;
@@ -56,6 +59,12 @@ export class Timeline {
     this.onKeyMove = callbacks.onKeyMove ?? (() => {});
     // the track's label tapped: the layers panel, to pick another layer
     this.onLayerMenu = callbacks.onLayerMenu ?? (() => {});
+    // frames picked together (a Set of the selected layer's frames, or
+    // null: none) — held to start, tapped to add / take off
+    this.multi = null;
+    this.onMultiChange = callbacks.onMultiChange ?? (() => {});
+    // (layer, frames, ticks): picked frames dragged that many ticks along
+    this.onGroupDrop = callbacks.onGroupDrop ?? (() => {});
 
     this.scrollEl = els.scrollEl;
     // the labels scroll up/down together with the tracks (only a couple of
@@ -159,6 +168,13 @@ export class Timeline {
     this.innerEl.querySelectorAll('.track-row').forEach(el => el.remove());
 
     const activeLayer = this.layerManager.activeLayer;
+    // picked frames: only the selected layer's, only ones still there
+    if (this.multi) {
+      const keep = activeLayer && this.multiLayer === activeLayer
+        ? [...this.multi].filter(f => activeLayer.frames.includes(f) && !(f.gap && f.isBlank))
+        : [];
+      if (keep.length !== this.multi.size) this.setMulti(keep.length ? new Set(keep) : null, false);
+    }
 
     // one track: the selected layer's frames (another layer: picked in the
     // layers panel — its label opens it). The others keep no cells here
@@ -382,6 +398,22 @@ export class Timeline {
     this.startLine.classList.toggle('auto', !start);
   }
 
+  // the picked frames (a Set, or null); render: redraw the track
+  setMulti(set, render = true) {
+    this.multi = set && set.size ? set : null;
+    this.multiLayer = this.multi ? this.layerManager.activeLayer : null;
+    this.onMultiChange(this.multi);
+    if (render) this.render();
+  }
+
+  _toggleMulti(layer, frame) {
+    if (layer !== this.layerManager.activeLayer) this.layerManager.setActive(layer.id);
+    const set = new Set(this.multi && this.multiLayer === layer ? this.multi : []);
+    if (set.has(frame)) set.delete(frame);
+    else set.add(frame);
+    this.setMulti(set);
+  }
+
   // An empty place picked on the track (no frame of the selected layer
   // under the playhead): outlined, so it reads as chosen — drawing there
   // makes a frame on it
@@ -457,6 +489,7 @@ export class Timeline {
     cell.style.width = `${duration * this.pxPerTick}px`;
     const frame = layer.frames[frameIndex];
     if (frame.motion || layer._tlMotionBases?.has(frame)) cell.classList.add('tl-motion');
+    if (this.multi?.has(frame)) cell.classList.add('picked');
     // an empty stretch between frames: nothing to show or drag; a tap
     // goes to the tick tapped
     if (frame.gap && frame.isBlank) {
@@ -693,23 +726,32 @@ export class Timeline {
   // that moves before then scrolls the timeline instead. With a mouse a
   // plain drag works. While dragged it moves a tick at a time; holding it
   // near either edge of the timeline scrolls it.
+  // A frame under the finger: a tap selects it (or, frames being picked,
+  // adds it / takes it off). Held and moved: dragged to another tick — with
+  // the other picked frames, if it's one of them. Held and let go where it
+  // is: picked (a selection of frames starts). A swipe scrolls the strip.
   _wireCellDrag(cell, layer, frameIndex) {
     cell.addEventListener('pointerdown', e => {
       // a touch that stops a flung timeline is only that, not a tap
       if (this._caught) return;
+      const frame = layer.frames[frameIndex];
       const selected = layer === this.layerManager.activeLayer && !layer.ended && frameIndex === layer.currentFrameIndex;
       const touchLike = e.pointerType !== 'mouse';
       const scrollEl = this.scrollEl;
       const startX = e.clientX;
       const startY = e.clientY;
       const startScroll = scrollEl ? scrollEl.scrollLeft : 0;
+      const downAt = performance.now();
       let lastX = startX;
       let moved = false;
-      // pending: not decided yet / drag: frame lifted / scroll: finger
-      // panning the timeline (the selected cell has touch-action:none, so
-      // the browser won't do it there) / ignore
+      // pending: not decided yet / held: pressed long enough to drag or
+      // pick / drag: lifted / ignore: a swipe of the strip
       let state = 'pending';
       cell.setPointerCapture(e.pointerId);
+      // dragged along: the picked frames, if this is one of them
+      const group = this.multi?.has(frame) && this.multiLayer === layer
+        ? (layer._tlCells || []).filter((c, i) => this.multi.has(layer.frames[i]))
+        : [cell];
 
       // where it starts now (tick), and where it would land
       let origin = layer.start;
@@ -723,7 +765,7 @@ export class Timeline {
       const updateDrag = () => {
         const dx = lastX - startX + scrollDelta();
         target = Math.max(0, origin + Math.round(dx / px));
-        cell.style.transform = `translateX(${(target - origin) * px}px)`;
+        for (const c of group) c.style.transform = `translateX(${(target - origin) * px}px)`;
       };
 
       let autoRaf = 0;
@@ -745,19 +787,30 @@ export class Timeline {
       const lift = () => {
         state = 'drag';
         this._cellDragging = true;
-        cell.classList.add('dragging');
+        for (const c of group) c.classList.add('dragging');
         updateDrag();
         autoRaf = requestAnimationFrame(autoScroll);
       };
 
-      const holdTimer = selected && touchLike
-        ? setTimeout(() => { if (state === 'pending' && !moved) lift(); }, HOLD_MS)
+      // held: it lifts a little (ready to drag); held longer: ready to be picked
+      const holdTimer = touchLike
+        ? setTimeout(() => {
+          if (state !== 'pending' || moved) return;
+          state = 'held';
+          this._cellDragging = true; // (the strip mustn't scroll under it now)
+          cell.classList.add('held');
+        }, HOLD_MS)
+        : null;
+      const pickTimer = touchLike
+        ? setTimeout(() => { if (state === 'held' && !moved) cell.classList.add('pick-ready'); }, SELECT_HOLD_MS)
         : null;
 
       const onMove = ev => {
         lastX = ev.clientX;
         if (Math.abs(ev.clientX - startX) > DRAG_THRESHOLD || Math.abs(ev.clientY - startY) > DRAG_THRESHOLD) moved = true;
-        if (state === 'pending' && moved) {
+        if (!moved) return;
+        if (state === 'held') lift();
+        else if (state === 'pending') {
           if (selected && !touchLike) lift();
           // a swipe: the timeline's own swipe handling scrolls it
           else state = 'ignore';
@@ -766,17 +819,27 @@ export class Timeline {
       };
       const onUp = ev => {
         clearTimeout(holdTimer);
+        clearTimeout(pickTimer);
         cancelAnimationFrame(autoRaf);
         cell.removeEventListener('pointermove', onMove);
         cell.removeEventListener('pointerup', onUp);
         cell.removeEventListener('pointercancel', onUp);
-        cell.classList.remove('dragging');
+        for (const c of group) {
+          c.classList.remove('dragging');
+          c.style.transform = '';
+        }
+        cell.classList.remove('held', 'pick-ready');
         this._cellDragging = false;
-        cell.style.transform = '';
+        if (ev.type !== 'pointerup') return;
+        const shortTap = !moved && performance.now() - downAt < SELECT_HOLD_MS;
+        const pickKey = !touchLike && (ev.shiftKey || ev.ctrlKey || ev.metaKey);
         if (state === 'drag') {
-          if (target !== origin && ev.type === 'pointerup') this.onFrameDrop(layer, frameIndex, target);
-        } else if (state === 'pending' && !moved && ev.type === 'pointerup') {
-          this.onSelect(layer, frameIndex);
+          if (target === origin) return;
+          if (group.length > 1) this.onGroupDrop(layer, [...this.multi], target - origin);
+          else this.onFrameDrop(layer, frameIndex, target);
+        } else if ((state === 'pending' || state === 'held') && !moved) {
+          if (pickKey || (!shortTap && touchLike) || (this.multi && this.multiLayer === layer)) this._toggleMulti(layer, frame);
+          else this.onSelect(layer, frameIndex);
         }
       };
       cell.addEventListener('pointermove', onMove);
