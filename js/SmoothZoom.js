@@ -11,7 +11,7 @@ import { TILE } from './Frame.js';
 import { compute } from './Compute.js';
 import { perf } from './DebugLog.js';
 
-const SETTLE_MS = 160;
+const SETTLE_MS = 70;
 // at least this many screen pixels per stored pixel before it's worth it
 export const SMOOTH_FROM = 1.8;
 const MAX_K = 4;
@@ -45,6 +45,9 @@ export class SmoothZoom {
     const fits = e && e.frame === frame && e.version === frame.version && e.k === k
       && e.rect.x0 <= need.x0 && e.rect.y0 <= need.y0 && e.rect.x1 >= need.x1 && e.rect.y1 >= need.y1;
     if (fits) return e;
+    // drawn on since, and every change noted (noteChange): still shown,
+    // with just the changed part from the tiles, till it's redone
+    const stale = e && e.frame === frame && e.version !== frame.version && e.notedVersion === frame.version && e.dirty;
     // the visible part and a margin round it
     const mw = Math.round((need.x1 - need.x0) * 0.15);
     const mh = Math.round((need.y1 - need.y0) * 0.15);
@@ -57,7 +60,20 @@ export class SmoothZoom {
     this.wanted.set(layer, { frame, version: frame.version, k, rect });
     this._schedule();
     // (the old one still fits this frame, a bit off: better than squares)
+    if (stale) return e;
     return e && e.frame === frame && e.version === frame.version ? e : null;
+  }
+
+  // a stroke changed rect (stored px) of this layer's frame, which was at
+  // version `from` before it: the smooth picture can stay, minus that part
+  noteChange(layer, frame, rect, from) {
+    const e = this.entries.get(layer);
+    if (!e || e.frame !== frame || (e.notedVersion ?? e.version) !== from) return;
+    const d = e.dirty;
+    e.dirty = d
+      ? { x0: Math.min(d.x0, rect.x), y0: Math.min(d.y0, rect.y), x1: Math.max(d.x1, rect.x + rect.w), y1: Math.max(d.y1, rect.y + rect.h) }
+      : { x0: rect.x, y0: rect.y, x1: rect.x + rect.w, y1: rect.y + rect.h };
+    e.notedVersion = frame.version;
   }
 
   // nothing smooth wanted now (zoomed out, playing, setting off)

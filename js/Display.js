@@ -115,11 +115,27 @@ export class Display {
       const y = r.y0 / dpr;
       const w = (r.x1 - r.x0) / dpr;
       const h = (r.y1 - r.y0) / dpr;
+      const d = s.version !== frame.version ? s.dirty : null;
       ctx.save();
+      if (d) {
+        // the part drawn on since: not from the old smooth picture
+        ctx.beginPath();
+        ctx.rect(x, y, w, h);
+        ctx.rect(d.x0 / dpr, d.y0 / dpr, (d.x1 - d.x0) / dpr, (d.y1 - d.y0) / dpr);
+        ctx.clip('evenodd');
+      }
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
       ctx.drawImage(s.canvas, x, y, w, h);
       ctx.restore();
+      if (d) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(d.x0 / dpr, d.y0 / dpr, (d.x1 - d.x0) / dpr, (d.y1 - d.y0) / dpr);
+        ctx.clip();
+        this._drawTiles(ctx, layer, frame, vis);
+        ctx.restore();
+      }
       // the screen reaches past it: the tiles there (not under it)
       if (r.x0 / dpr > vis.x0 || r.y0 / dpr > vis.y0 || r.x1 / dpr < vis.x1 || r.y1 / dpr < vis.y1) {
         ctx.save();

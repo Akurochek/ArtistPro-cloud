@@ -1964,6 +1964,8 @@ export async function startEditor(choice) {
     strokeRenderer = new StrokeRenderer((box, draw) => {
       const rect = dirtyPx(layer, box, 1);
       history.touch(rect);
+      const vBefore = frame.version;
+      const noteSmooth = () => { if (!guide) display.smooth.noteChange(layer, frame, rect, vBefore); };
       frame.drawWith(rect, (ctx, ox, oy) => {
         if (box.redraw) {
           // only inside rect: put back what was there before the stroke
@@ -1987,6 +1989,7 @@ export async function startEditor(choice) {
         ctx.lineJoin = 'round';
         draw(ctx);
       }, { create: !erase });
+      noteSmooth();
     });
     strokeRenderer.whole = Boolean(before);
     strokeRenderer.fixedWidth = guide ? strokeSize : null;
