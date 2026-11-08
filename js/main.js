@@ -199,11 +199,12 @@ export async function startEditor(choice) {
   saveToast.className = 'save-toast';
   document.getElementById('app').appendChild(saveToast);
   let saveToastTimer = 0;
-  function showSaveToast(text, kind) {
+  // ms: how long it stays (by default longer for a warning)
+  function showSaveToast(text, kind, ms = kind === 'warn' ? 8000 : 2500) {
     saveToast.textContent = text;
     saveToast.className = `save-toast show ${kind}`;
     clearTimeout(saveToastTimer);
-    saveToastTimer = setTimeout(() => { saveToast.className = 'save-toast'; }, kind === 'warn' ? 8000 : 2500);
+    saveToastTimer = setTimeout(() => { saveToast.className = 'save-toast'; }, ms);
   }
   saveBtn.addEventListener('click', async () => {
     if (saveBtn.classList.contains('busy')) return;
@@ -2257,6 +2258,15 @@ export async function startEditor(choice) {
   }
 
   // --- initial UI state ---
+  // the gestures, told once on this phone
+  try {
+    if (!localStorage.getItem('artist-hint-gestures')) {
+      localStorage.setItem('artist-hint-gestures', '1');
+      setTimeout(() => showSaveToast('Подсказка: тап двумя пальцами — отменить, тремя — повторить', 'ok', 6000), 1200);
+    }
+  } catch {
+    // no hint then
+  }
   // an opened project: how long until its frames are on screen
   if (choice.mode === 'open') watchSeek('open-shown', openT0);
   // timeline must be rendered first so the frame strip has its real height
@@ -3951,6 +3961,44 @@ export async function startEditor(choice) {
       updateNav();
     }
   });
+
+  // A quick tap with two fingers: undo; with three: redo — the most used
+  // action, without reaching for the top of the screen. Watched on its own
+  // (capture phase), whatever the fingers otherwise do: the second finger
+  // already cancels a stroke the first one started. Not a tap: fingers
+  // coming down far apart in time, moving, or held long
+  const TAP_MS = 300;
+  const TAP_SLOP = 14;
+  let fingerTap = null; // { down: Map(id -> {x, y}), max, t0, dead }
+  canvasWrap.addEventListener('pointerdown', e => {
+    if (e.pointerType !== 'touch') return;
+    const now = performance.now();
+    if (!fingerTap) fingerTap = { down: new Map(), max: 0, t0: now, dead: false };
+    else if (now - fingerTap.t0 > TAP_MS) fingerTap.dead = true;
+    fingerTap.down.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    fingerTap.max = Math.max(fingerTap.max, fingerTap.down.size);
+  }, true);
+  canvasWrap.addEventListener('pointermove', e => {
+    const p = fingerTap?.down.get(e.pointerId);
+    if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > TAP_SLOP) fingerTap.dead = true;
+  }, true);
+  const fingerUp = e => {
+    if (!fingerTap?.down.has(e.pointerId)) return;
+    fingerTap.down.delete(e.pointerId);
+    if (e.type === 'pointercancel') fingerTap.dead = true;
+    if (fingerTap.down.size) return;
+    const tap = !fingerTap.dead && performance.now() - fingerTap.t0 < TAP_MS ? fingerTap.max : 0;
+    fingerTap = null;
+    if (tap === 2 && !undoBtn.disabled) {
+      undoBtn.click();
+      showSaveToast('Отменено', 'ok', 900);
+    } else if (tap === 3 && !redoBtn.disabled) {
+      redoBtn.click();
+      showSaveToast('Повторено', 'ok', 900);
+    }
+  };
+  canvasWrap.addEventListener('pointerup', fingerUp, true);
+  canvasWrap.addEventListener('pointercancel', fingerUp, true);
 
   function releasePointer(e) {
     if (!activePointers.has(e.pointerId)) return;
