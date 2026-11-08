@@ -87,7 +87,7 @@
 
       <div id="tweenBar" class="selection-bar tween-bar">
         <button data-icon="minus" id="tweenFewerBtn" class="icon-btn small" title="Меньше кадров"></button>
-        <span id="tweenCount" class="tween-count" title="Кадров">8</span>
+        <input id="tweenCount" class="tween-count" type="text" inputmode="numeric" enterkeyhint="done" maxlength="2" value="8" title="Кадров — нажмите, чтобы ввести число">
         <button data-icon="plus" id="tweenMoreBtn" class="icon-btn small" title="Больше кадров"></button>
         <button id="tweenEaseBtn" class="icon-btn small tween-ease-btn" title="Плавность движения">Плавно</button>
         <button data-icon="route" id="tweenPathBtn" class="icon-btn small" title="Нарисовать путь движения"></button>
@@ -149,11 +149,12 @@
 
     <footer id="timelineBar">
       <!-- the brush size, right above the frames -->
-      <div class="brush-size-row">
-        <span id="sizeLabel">8</span>
-        <button data-icon="minus" id="sizeDownBtn" class="icon-btn small round" title="Тоньше на 1"></button>
+      <div id="brushSizeRow" class="brush-size-row">
+        <button class="size-preset" data-size="3" title="Тонко"><i style="width:4px;height:4px"></i></button>
+        <button class="size-preset" data-size="8" title="Средне"><i style="width:8px;height:8px"></i></button>
+        <button class="size-preset" data-size="24" title="Толсто"><i style="width:14px;height:14px"></i></button>
         <input type="range" id="sizeSlider" min="1" max="80" value="8" title="Толщина">
-        <button data-icon="plus" id="sizeUpBtn" class="icon-btn small round" title="Толще на 1"></button>
+        <span id="sizeLabel">8</span>
       </div>
       <div class="timeline-controls">
         <button data-icon="play" id="playBtn" class="icon-btn small" title="Воспроизвести"></button>

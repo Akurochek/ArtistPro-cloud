@@ -48,9 +48,9 @@ const guideBtn = document.getElementById('guideBtn');
 const guidesToggleBtn = document.getElementById('guidesToggleBtn');
 const colorPicker = document.getElementById('colorPicker');
 const sizeSlider = document.getElementById('sizeSlider');
+const sizePresetBtns = [...document.querySelectorAll('.size-preset')];
+const brushSizeRow = document.getElementById('brushSizeRow');
 const sizeLabel = document.getElementById('sizeLabel');
-const sizeDownBtn = document.getElementById('sizeDownBtn');
-const sizeUpBtn = document.getElementById('sizeUpBtn');
 const clearBtn = document.getElementById('clearBtn');
 const selectionBarEl = document.getElementById('selectionBar');
 const copySelBtn = document.getElementById('copySelBtn');
@@ -724,7 +724,7 @@ export async function startEditor(choice) {
     pathBarEl.classList.toggle('show', editingPath);
     if (editingPath) pathUndoBtn.disabled = tweenEdit.editingPath.points.length <= 1;
     if (tweenEdit) {
-      tweenCountEl.textContent = String(tweenEdit.frames);
+      if (document.activeElement !== tweenCountEl) tweenCountEl.value = String(tweenEdit.frames);
       tweenFewerBtn.disabled = tweenEdit.frames <= 2;
       tweenMoreBtn.disabled = tweenEdit.frames >= 60;
       tweenEaseBtn.textContent = EASINGS.find(e => e.id === tweenEdit.easing)?.label ?? '';
@@ -2210,6 +2210,8 @@ export async function startEditor(choice) {
     guideBtn.title = tool === 'guide'
       ? (guideErase ? 'Стирание границ (нажмите — рисовать)' : 'Границы для заливки (нажмите — стирать их)')
       : 'Границы для заливки';
+    // the size row: only for what draws a line
+    brushSizeRow.classList.toggle('hidden', !(tool === 'brush' || tool === 'eraser' || tool === 'poly'));
     updatePolyBar();
     updateObjectBar();
     drawSelectionOutline();
@@ -2550,6 +2552,34 @@ export async function startEditor(choice) {
     if (polyPoints.length) drawSelectionOutline(); // the line being placed shows it
   });
 
+  // a tap does it once; holding repeats it (after a moment, then quicker)
+  function onTapOrHold(btn, act) {
+    let wait = null;
+    let timer = null;
+    let repeated = false;
+    const stop = () => {
+      clearTimeout(wait);
+      clearInterval(timer);
+      wait = timer = null;
+    };
+    btn.addEventListener('pointerdown', () => {
+      stop();
+      repeated = false;
+      wait = setTimeout(() => {
+        timer = setInterval(() => {
+          if (btn.disabled) return stop();
+          repeated = true;
+          act();
+        }, 90);
+      }, 400);
+    });
+    for (const type of ['pointerup', 'pointercancel', 'pointerleave']) btn.addEventListener(type, stop);
+    btn.addEventListener('click', () => {
+      if (repeated) repeated = false; // the hold already did it
+      else act();
+    });
+  }
+
   function rememberBrush() {
     try {
       localStorage.setItem(BRUSH_KEY, JSON.stringify({ brush: toolSizes.brush, eraser: toolSizes.eraser, color }));
@@ -2562,8 +2592,7 @@ export async function startEditor(choice) {
   function showSize() {
     sizeSlider.value = String(size);
     sizeLabel.textContent = String(size);
-    sizeDownBtn.disabled = size <= Number(sizeSlider.min);
-    sizeUpBtn.disabled = size >= Number(sizeSlider.max);
+    for (const b of sizePresetBtns) b.classList.toggle('active', Number(b.dataset.size) === size);
   }
 
   function setSize(next) {
@@ -2579,8 +2608,7 @@ export async function startEditor(choice) {
   showSize();
   colorPicker.value = color;
   sizeSlider.addEventListener('input', e => setSize(Number(e.target.value)));
-  sizeDownBtn.addEventListener('click', () => setSize(size - 1));
-  sizeUpBtn.addEventListener('click', () => setSize(size + 1));
+  for (const b of sizePresetBtns) b.addEventListener('click', () => setSize(Number(b.dataset.size)));
 
   playBtn.addEventListener('click', () => {
     if (playTimer) {
@@ -3570,15 +3598,23 @@ export async function startEditor(choice) {
     updateSelectionBar();
     drawSelectionOutline();
   });
-  tweenFewerBtn.addEventListener('click', () => {
-    tweenEdit.frames = Math.max(2, tweenEdit.frames - 1);
+  function setTweenFrames(n) {
+    if (!tweenEdit || !Number.isFinite(n)) return;
+    tweenEdit.frames = Math.max(2, Math.min(60, Math.round(n)));
     updateSelectionBar();
     drawSelectionOutline();
+  }
+  // − / +: a tap steps by one, holding keeps stepping
+  onTapOrHold(tweenFewerBtn, () => setTweenFrames(tweenEdit.frames - 1));
+  onTapOrHold(tweenMoreBtn, () => setTweenFrames(tweenEdit.frames + 1));
+  // or type the number
+  tweenCountEl.addEventListener('focus', () => tweenCountEl.select());
+  tweenCountEl.addEventListener('keydown', e => {
+    if (e.key === 'Enter') tweenCountEl.blur();
   });
-  tweenMoreBtn.addEventListener('click', () => {
-    tweenEdit.frames = Math.min(60, tweenEdit.frames + 1);
-    updateSelectionBar();
-    drawSelectionOutline();
+  tweenCountEl.addEventListener('blur', () => {
+    setTweenFrames(parseInt(tweenCountEl.value, 10));
+    if (tweenEdit) tweenCountEl.value = String(tweenEdit.frames);
   });
   tweenEaseBtn.addEventListener('click', () => {
     const i = EASINGS.findIndex(e => e.id === tweenEdit.easing);

@@ -2319,3 +2319,60 @@ svg.icon {
 .sel-more-menu .menu-item {
   white-space: nowrap;
 }
+
+/* the size row: three quick sizes, the slider, the number */
+.brush-size-row.hidden {
+  display: none;
+}
+
+.size-preset {
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.size-preset i {
+  display: block;
+  border-radius: 50%;
+  background: #9a9a9a;
+}
+
+.size-preset.active i {
+  background: #6b98ff;
+}
+
+.size-preset:active {
+  background: #2a2a2a;
+}
+
+#sizeLabel {
+  min-width: 20px;
+  text-align: right;
+}
+
+/* the movement's frame count: tap to type it */
+input.tween-count {
+  width: 34px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid #3a3a3a;
+  border-radius: 8px;
+  background: #222;
+  color: #eee;
+  font: inherit;
+  font-size: 16px; /* 16px+: iOS doesn't zoom in on focus */
+  text-align: center;
+}
+
+input.tween-count:focus {
+  outline: none;
+  border-color: #6b98ff;
+}
