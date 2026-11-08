@@ -10,7 +10,7 @@ export class LayersPanel {
   // onBeforeRemove(layer): about to delete that layer;
   // onMerge(layer): merge that layer into the one under it
   // onTintChange: a layer's color was chosen or taken off
-  constructor(layerManager, listEl, { onChange, onStructureChange, onBeforeRemove, onMerge, onTintChange, onPick } = {}) {
+  constructor(layerManager, listEl, { onChange, onStructureChange, onBeforeRemove, onMerge, onTintChange, onPick, onRendered } = {}) {
     this.layerManager = layerManager;
     this.listEl = listEl;
     this.onChange = onChange ?? (() => {});
@@ -23,6 +23,8 @@ export class LayersPanel {
     this.onBeforeRemove = onBeforeRemove ?? (() => {});
     this.onMerge = onMerge ?? (() => {});
     this.onTintChange = onTintChange ?? (() => {});
+    // the rows were drawn again (the active layer may be another one)
+    this.onRendered = onRendered ?? (() => {});
   }
 
   refreshThumbnail(layer) {
@@ -300,5 +302,6 @@ export class LayersPanel {
       }
       this.listEl.appendChild(row);
     }
+    this.onRendered();
   }
 }

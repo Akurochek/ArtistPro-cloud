@@ -53,6 +53,10 @@ const guideBtn = document.getElementById('guideBtn');
 const guidesToggleBtn = document.getElementById('guidesToggleBtn');
 const colorPicker = document.getElementById('colorPicker');
 const sizeSlider = document.getElementById('sizeSlider');
+const layerOpacitySlider = document.getElementById('layerOpacitySlider');
+const layerOpacityLabel = document.getElementById('layerOpacityLabel');
+const layerOpacityDownBtn = document.getElementById('layerOpacityDownBtn');
+const layerOpacityUpBtn = document.getElementById('layerOpacityUpBtn');
 const sizeDownBtn = document.getElementById('sizeDownBtn');
 const sizeUpBtn = document.getElementById('sizeUpBtn');
 const brushSizeRow = document.getElementById('brushSizeRow');
@@ -327,7 +331,9 @@ export async function startEditor(choice) {
   }
 
   const layersPanel = new LayersPanel(layerManager, layersListEl, {
+    onRendered: () => showLayerOpacity(),
     onChange: () => {
+      showLayerOpacity();
       // the active layer may have changed — that moves the selected frame
       timeline.updatePlayhead();
       // a layer hidden / shown: the animation may end elsewhere now
@@ -753,7 +759,40 @@ export async function startEditor(choice) {
     btn.classList.add('flash');
   }
 
+  // the panel's bottom row: the picked layer's opacity
+  function showLayerOpacity() {
+    const layer = layerManager.activeLayer;
+    const pct = layer ? Math.round(layer.opacity * 100) : 100;
+    layerOpacitySlider.value = String(pct);
+    layerOpacitySlider.style.setProperty('--fill', pct + '%');
+    layerOpacityLabel.textContent = pct + '%';
+    layerOpacityDownBtn.disabled = !layer || pct <= 0;
+    layerOpacityUpBtn.disabled = !layer || pct >= 100;
+  }
+  function setLayerOpacity(pct) {
+    const layer = layerManager.activeLayer;
+    if (!layer) return;
+    layer.opacity = Math.max(0, Math.min(100, Math.round(pct))) / 100;
+    layer.applyVisualState();
+    showLayerOpacity();
+    // the row's own slider (its "⋯" settings) shows it too
+    const own = layer._rowEl?.querySelector('input[type=range]');
+    if (own) own.value = String(Math.round(layer.opacity * 100));
+    scheduleSave();
+  }
+  document.getElementById('layersCloseBtn').addEventListener('click', () => setLayersPanelOpen(false));
+  layerOpacitySlider.addEventListener('input', e => setLayerOpacity(Number(e.target.value)));
+  onTapOrHold(layerOpacityDownBtn, () => setLayerOpacity(layerManager.activeLayer.opacity * 100 - 1));
+  onTapOrHold(layerOpacityUpBtn, () => setLayerOpacity(layerManager.activeLayer.opacity * 100 + 1));
+
   function setLayersPanelOpen(open) {
+    if (open) {
+      showLayerOpacity();
+      // right above the frame strip (over the frame buttons, as they wait)
+      const app = document.getElementById('app').getBoundingClientRect();
+      const strip = document.getElementById('tracksContainer').getBoundingClientRect();
+      layersPanelEl.style.bottom = timelineBarEl.classList.contains('collapsed') ? '' : `${Math.round(app.bottom - strip.top + 8)}px`;
+    }
     layersPanelEl.classList.toggle('open', open);
     layersBackdropEl.classList.toggle('show', open);
   }

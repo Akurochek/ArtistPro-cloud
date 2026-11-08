@@ -150,14 +150,27 @@
     <aside id="layersPanel">
       <div class="layers-panel-header">
         <span>Слои</span>
-        <button data-icon="palette" id="layerColorsBtn" class="icon-btn small" title="Цвета слоёв"></button>
-        <button data-icon="spline" id="guidesToggleBtn" class="icon-btn small active" title="Скрыть границы для заливки"></button>
-        <button data-icon="image" id="bgButton" class="icon-btn small" title="Фон (цвет или картинка)"></button>
-        <button data-icon="image-plus" id="importImageBtn" data-native-tap class="icon-btn small" title="Вставить картинку"></button>
-        <button data-icon="video" id="importVideoBtn" data-native-tap class="icon-btn small" title="Слой из видео"></button>
-        <button data-icon="plus" id="addLayerBtn" class="icon-btn small" title="Добавить слой"></button>
+        <button data-icon="x" id="layersCloseBtn" class="icon-btn small" title="Закрыть"></button>
       </div>
-      <div id="layersList"></div>
+      <div class="layers-body">
+        <div id="layersList"></div>
+        <!-- what to do: a column at the right -->
+        <div class="layers-side">
+          <button data-icon="plus" id="addLayerBtn" class="icon-btn small" title="Добавить слой"></button>
+          <button data-icon="image-plus" id="importImageBtn" data-native-tap class="icon-btn small" title="Вставить картинку"></button>
+          <button data-icon="video" id="importVideoBtn" data-native-tap class="icon-btn small" title="Слой из видео"></button>
+          <button data-icon="image" id="bgButton" class="icon-btn small" title="Фон (цвет или картинка)"></button>
+          <button data-icon="spline" id="guidesToggleBtn" class="icon-btn small active" title="Скрыть границы для заливки"></button>
+          <button data-icon="palette" id="layerColorsBtn" class="icon-btn small" title="Цвета слоёв"></button>
+        </div>
+      </div>
+      <!-- the picked layer's opacity -->
+      <div class="layers-foot">
+        <span id="layerOpacityLabel" class="layers-foot-label">100%</span>
+        <button id="layerOpacityDownBtn" class="size-step" title="Прозрачнее">−</button>
+        <input type="range" id="layerOpacitySlider" class="fill-slider" min="0" max="100" value="100" title="Непрозрачность слоя">
+        <button id="layerOpacityUpBtn" class="size-step" title="Плотнее">+</button>
+      </div>
     </aside>
 
     <footer id="timelineBar">

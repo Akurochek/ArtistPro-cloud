@@ -3022,3 +3022,152 @@ input.tween-count {
   border-bottom: max(4px, calc(env(safe-area-inset-bottom) - 20px)) solid #161616;
   background-color: #161616;
 }
+
+/* the layers panel: a card over the canvas, right above the frame strip
+   (not a drawer at the side): the layers at the left, what to do in a
+   column at the right, the picked layer's opacity at the bottom */
+#layersBackdrop,
+#layersBackdrop.show {
+  background: transparent;
+}
+
+#layersPanel {
+  top: auto;
+  left: calc(8px + env(safe-area-inset-left));
+  right: calc(8px + env(safe-area-inset-right));
+  bottom: calc(var(--timeline-h, 0px) + 8px);
+  width: auto;
+  max-width: none;
+  height: min(440px, calc(100% - 200px));
+  padding: 0;
+  border: 1px solid #2c2c2c;
+  border-radius: 18px;
+  background: #1a1a1a;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+  transform: translateY(12px);
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 0.16s ease, opacity 0.16s ease;
+}
+
+#layersPanel.open {
+  transform: none;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+#layersPanel .layers-panel-header {
+  padding: 6px 6px 4px 16px;
+}
+
+#layersPanel .layers-panel-header .icon-btn.small {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+}
+
+#layersPanel .layers-panel-header > span {
+  font-size: 17px;
+}
+
+.layers-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  margin: 0 8px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #121212;
+}
+
+.layers-body #layersList {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* the column of actions */
+.layers-side {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 2px;
+  overflow-y: auto;
+  background: #0b0b0b;
+}
+
+#layersPanel .layers-side .icon-btn.small {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+}
+
+/* the bottom row: opacity */
+.layers-foot {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px 8px;
+}
+
+.layers-foot-label {
+  min-width: 42px;
+  color: #d0d0d0;
+  font-size: 13px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.layers-foot .size-step {
+  color: #f2f2f2;
+  font-weight: 500;
+  background: radial-gradient(circle at center, #333 14px, transparent 15px);
+}
+
+.layers-foot .size-step:active {
+  background: radial-gradient(circle at center, #555 14px, transparent 15px);
+}
+
+/* a slider filled in blue up to its knob (--fill) */
+.fill-slider {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 44px;
+  margin: 0;
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+}
+
+.fill-slider::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(to right, #4f7fe8 var(--fill, 50%), #383838 var(--fill, 50%));
+}
+
+.fill-slider::-moz-range-track {
+  height: 6px;
+  border-radius: 3px;
+  background: linear-gradient(to right, #4f7fe8 var(--fill, 50%), #383838 var(--fill, 50%));
+}
+
+.fill-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 26px;
+  height: 26px;
+  margin-top: -10px;
+  border-radius: 50%;
+  background: #f2f2f2;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+}
+
+.fill-slider::-moz-range-thumb {
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: 50%;
+  background: #f2f2f2;
+}
