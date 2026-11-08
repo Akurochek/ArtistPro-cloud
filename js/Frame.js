@@ -370,19 +370,21 @@ export class Frame {
 
   // a new frame with the same pixels: encoded tiles are shared (blobs
   // never change), decoded ones copied
-  copy(duration = 1) {
+  // owner: the layer the copy is for (another one too — layers share the
+  // camera's pixel size)
+  copy(duration = 1, owner = this.owner) {
     const f = this.legacy
-      ? new Frame(this.owner, duration, this.legacy.blob, { ...this.legacy.extent })
-      : this._copyTiles(duration);
+      ? new Frame(owner, duration, this.legacy.blob, { ...this.legacy.extent })
+      : this._copyTiles(duration, owner);
     if (this.guide && !this.guide.isBlank) {
-      f.guide = this.guide._copyTiles(duration);
+      f.guide = this.guide._copyTiles(duration, owner);
       f.guide.isGuide = true;
     }
     return f;
   }
 
-  _copyTiles(duration) {
-    const f = new Frame(this.owner, duration);
+  _copyTiles(duration, owner = this.owner) {
+    const f = new Frame(owner, duration);
     for (const [k, t] of this.tiles) {
       let canvas = null;
       let shared = null;

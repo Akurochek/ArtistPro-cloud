@@ -107,7 +107,8 @@ const shiftLeftBtn = document.getElementById('shiftLeftBtn');
 const framesBarEl = document.getElementById('framesBar');
 const framesCountEl = document.getElementById('framesCount');
 const framesDoneBtn = document.getElementById('framesDoneBtn');
-const framesDupBtn = document.getElementById('framesDupBtn');
+const framesCopyBtn = document.getElementById('framesCopyBtn');
+const pasteFramesBtn = document.getElementById('pasteFramesBtn');
 const framesDelBtn = document.getElementById('framesDelBtn');
 const shiftRightBtn = document.getElementById('shiftRightBtn');
 const timelineBarEl = document.getElementById('timelineBar');
@@ -2851,21 +2852,36 @@ export async function startEditor(choice) {
   }
 
   framesDoneBtn.addEventListener('click', () => timeline.setMulti(null));
-  // copies of the picked frames put down where the current frame is (the
-  // playhead: on a frame — from its start); what's there moves right.
-  // The copies are picked then
-  framesDupBtn.addEventListener('click', () => {
-    stopPlayback();
+  // Frames copied (the picked ones, as they were at that moment — later
+  // drawing on them doesn't change the copy): put down with "Вставить
+  // кадры" where the current frame is, in this layer or another, as many
+  // times as wanted. { items: [{ t (from the first), frame }] }
+  let frameClipboard = null;
+
+  framesCopyBtn.addEventListener('click', () => {
     const p = pickedFrames();
     if (!p) return;
-    const { layer, frames } = p;
+    const first = p.frames[0].t;
+    frameClipboard = { items: p.frames.map(it => ({ t: it.t - first, frame: it.frame.copy(it.frame.duration) })) };
+    pasteFramesBtn.style.display = '';
+    timeline.setMulti(null);
+    const n = frameClipboard.items.length;
+    showSaveToast(`${n === 1 ? 'Кадр скопирован' : `Скопировано кадров: ${n}`} — выберите место и нажмите «Вставить кадры»`, 'ok');
+  });
+
+  // the copied frames put down where the current frame is (the playhead:
+  // on a frame — from its start); what's there moves right
+  pasteFramesBtn.addEventListener('click', () => {
+    stopPlayback();
+    const layer = layerManager.activeLayer;
+    if (!frameClipboard || !layer || layer.kind === 'object') return;
     const t = layerManager.playhead;
     const under = placedFrames(layer).find(it => it.t <= t && t < it.t + it.frame.duration);
     const at = under ? under.t : t;
-    const copies = frames.map(it => it.frame.copy(it.frame.duration));
-    putFrames(layer, frames, at, copies);
-    timeline.setMulti(new Set(copies));
+    const copies = frameClipboard.items.map(it => it.frame.copy(it.frame.duration, layer));
+    putFrames(layer, frameClipboard.items, at, copies);
   });
+
   // the picked frames go (their places stay empty, as with one frame)
   framesDelBtn.addEventListener('click', () => {
     stopPlayback();
