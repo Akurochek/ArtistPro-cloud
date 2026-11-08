@@ -253,3 +253,59 @@ pub unsafe extern "C" fn warp(
         }
     }
 }
+
+// ---- tile pictures: planes (js/TileCodec.js packPlanes / unpackPlanes) ----
+// RGBA (n pixels) -> four planes A, R, G, B of n bytes each. Where a pixel
+// is fully transparent its colour is the last colour seen (so the colour
+// planes are long runs of one value); then each plane holds the change
+// from the byte before. Compressed afterwards, drawings shrink a lot.
+
+#[no_mangle]
+pub unsafe extern "C" fn pack_planes(src_ptr: *const u8, n: usize, out_ptr: *mut u8) {
+    let src = core::slice::from_raw_parts(src_ptr, n * 4);
+    let out = core::slice::from_raw_parts_mut(out_ptr, n * 4);
+    let (mut pr, mut pg, mut pb) = (0u8, 0u8, 0u8);
+    let (mut la, mut lr, mut lg, mut lb) = (0u8, 0u8, 0u8, 0u8);
+    for i in 0..n {
+        let j = i * 4;
+        let a = src[j + 3];
+        if a != 0 {
+            pr = src[j];
+            pg = src[j + 1];
+            pb = src[j + 2];
+        }
+        out[i] = a.wrapping_sub(la);
+        out[n + i] = pr.wrapping_sub(lr);
+        out[2 * n + i] = pg.wrapping_sub(lg);
+        out[3 * n + i] = pb.wrapping_sub(lb);
+        la = a;
+        lr = pr;
+        lg = pg;
+        lb = pb;
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn unpack_planes(src_ptr: *const u8, n: usize, out_ptr: *mut u8) {
+    let src = core::slice::from_raw_parts(src_ptr, n * 4);
+    let out = core::slice::from_raw_parts_mut(out_ptr, n * 4);
+    let (mut a, mut r, mut g, mut b) = (0u8, 0u8, 0u8, 0u8);
+    for i in 0..n {
+        a = a.wrapping_add(src[i]);
+        r = r.wrapping_add(src[n + i]);
+        g = g.wrapping_add(src[2 * n + i]);
+        b = b.wrapping_add(src[3 * n + i]);
+        let j = i * 4;
+        if a == 0 {
+            out[j] = 0;
+            out[j + 1] = 0;
+            out[j + 2] = 0;
+            out[j + 3] = 0;
+        } else {
+            out[j] = r;
+            out[j + 1] = g;
+            out[j + 2] = b;
+            out[j + 3] = a;
+        }
+    }
+}

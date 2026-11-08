@@ -74,5 +74,26 @@ function wrap(x) {
     return { data, width: W, height: H, x: x0, y: y0 };
   }
 
-  return { hashBytes, floodFillPixels, warpPixels };
+  // js/TileCodec.js packPlanes / unpackPlanes
+  function packPlanes(rgba, n) {
+    const ps = put(rgba);
+    const po = x.alloc(n * 4);
+    x.pack_planes(ps, n, po);
+    const out = u8().slice(po, po + n * 4);
+    x.dealloc(ps, n * 4);
+    x.dealloc(po, n * 4);
+    return out;
+  }
+
+  function unpackPlanes(planes, n) {
+    const ps = put(planes);
+    const po = x.alloc(n * 4);
+    x.unpack_planes(ps, n, po);
+    const out = new Uint8ClampedArray(u8().slice(po, po + n * 4).buffer);
+    x.dealloc(ps, n * 4);
+    x.dealloc(po, n * 4);
+    return out;
+  }
+
+  return { hashBytes, floodFillPixels, warpPixels, packPlanes, unpackPlanes };
 }

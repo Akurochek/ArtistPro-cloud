@@ -7,6 +7,7 @@
 // doesn't matter the way it would on a hot path.
 
 import { serializeLayers } from './ProjectLayers.js';
+import { decodeImage } from './Frame.js';
 
 const FORMAT_VERSION = 1;
 
@@ -109,11 +110,11 @@ async function makeBackupThumbnail(data, maxSize = 300) {
         const x = t.x * size;
         const y = t.y * size;
         if (x >= pw || y >= ph || x + size <= 0 || y + size <= 0) continue;
-        const bitmap = await createImageBitmap(await dataURLToBlob(t.image));
+        const bitmap = await decodeImage(await dataURLToBlob(t.image));
         ctx.drawImage(bitmap, (x / pw) * w, (y / ph) * h, (size / pw) * w, (size / ph) * h);
       }
     } else if (f.image) {
-      const bitmap = await createImageBitmap(await dataURLToBlob(f.image));
+      const bitmap = await decodeImage(await dataURLToBlob(f.image));
       const r = f.rect ?? { x: 0, y: 0, w: 1, h: 1 };
       ctx.drawImage(bitmap, r.x * w, r.y * h, r.w * w, r.h * h);
     }

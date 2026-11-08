@@ -48,7 +48,7 @@ function startWorker() {
   });
 }
 
-const local = (op, args) => OPS[op](args, { floodFillPixels, warpPixels, hashBytes }).result;
+const local = async (op, args) => (await OPS[op](args, { floodFillPixels, warpPixels, hashBytes })).result;
 
 // op: a name in computeOps.js; transfer: buffers in args handed over to the
 // worker (unusable here afterwards — pass copies if they're still needed)

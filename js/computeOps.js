@@ -2,7 +2,23 @@
 // on the page itself when there's no worker (Compute.js). Each op takes
 // plain data and returns { result, transfer } (buffers handed over, not copied).
 
+import { encodeTile, decodeTile } from './TileCodec.js';
+
+// (an op may return a promise — the tile codec's compression is async)
 export const OPS = {
+  // a drawn tile to the app's picture format: args { data (RGBA
+  // ArrayBuffer), w, h } -> { bytes (ArrayBuffer) }
+  async encodeTile({ data, w, h }, impl) {
+    const bytes = await encodeTile(new Uint8Array(data), w, h, impl);
+    return { result: { bytes: bytes.buffer }, transfer: [bytes.buffer] };
+  },
+
+  // and back: args { bytes (ArrayBuffer) } -> { data (RGBA ArrayBuffer), w, h }
+  async decodeTile({ bytes }, impl) {
+    const { data, w, h } = await decodeTile(new Uint8Array(bytes), impl);
+    return { result: { data: data.buffer, w, h }, transfer: [data.buffer] };
+  },
+
   // args: { data (RGBA ArrayBuffer), width, height, x, y, color [r,g,b,a],
   // walls (ArrayBuffer | null), seep, grow } -> { box, filled (ArrayBuffer) } | null
   fill({ data, width, height, x, y, color, walls, seep, grow }, impl) {

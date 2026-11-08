@@ -37,7 +37,8 @@
 // Never change what a field of version 2 means — add fields, or make a
 // version 3 and keep reading version 2.
 
-import { TILE, newTileCanvas, releaseCanvas, encodeCanvas, isTransparent } from './Frame.js';
+import { TILE, newTileCanvas, releaseCanvas, encodeCanvas, isTransparent, decodeImage } from './Frame.js';
+import { TILE_TYPE } from './TileCodec.js';
 import { backingFor } from './Layer.js';
 import { blobKey } from './BlobKey.js';
 
@@ -51,7 +52,7 @@ const names = new WeakMap(); // Blob -> file name (blobs never change)
 export async function fileNameFor(blob) {
   let name = names.get(blob);
   if (!name) {
-    const ext = blob.type === 'image/jpeg' ? 'jpg' : 'png';
+    const ext = blob.type === 'image/jpeg' ? 'jpg' : blob.type === TILE_TYPE ? 'atl' : 'png';
     name = `${await blobKey(blob)}.${ext}`;
     names.set(blob, name);
   }
@@ -223,7 +224,7 @@ export async function fitLayerPixels(layer, docWidth, docHeight) {
   const encoding = layer.encoding === 'jpeg' ? 'jpeg' : 'png';
   const redo = async (list, enc) => {
     if (!list?.length) return list;
-    const src = await Promise.all(list.map(async t => ({ x: t.x, y: t.y, bitmap: await createImageBitmap(t.blob) })));
+    const src = await Promise.all(list.map(async t => ({ x: t.x, y: t.y, bitmap: await decodeImage(t.blob) })));
     const keys = new Set();
     for (const t of src) {
       const x0 = Math.floor((t.x * size * k) / TILE);

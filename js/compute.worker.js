@@ -12,10 +12,10 @@ import { loadWasmCore } from './wasmCore.js';
 
 let impl = { floodFillPixels, warpPixels, hashBytes };
 
-self.onmessage = e => {
+self.onmessage = async e => {
   const { id, op, args } = e.data;
   try {
-    const { result, transfer } = OPS[op](args, impl);
+    const { result, transfer } = await OPS[op](args, impl);
     self.postMessage({ id, result }, transfer);
   } catch (err) {
     self.postMessage({ id, error: String(err?.message || err) });

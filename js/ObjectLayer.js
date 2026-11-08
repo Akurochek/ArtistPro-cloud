@@ -8,7 +8,7 @@
 // the layer shows nothing (`ended`), like a frame layer past its end.
 
 import { Layer } from './Layer.js';
-import { invalidateDisplay } from './Frame.js';
+import { invalidateDisplay, decodeImage } from './Frame.js';
 import { EASING_FNS } from './Easing.js';
 
 const lerp = (a, b, u) => a + (b - a) * u;
@@ -77,7 +77,7 @@ export class ObjectLayer extends Layer {
   ready() {
     if (this.piece.canvas) return Promise.resolve();
     if (!this._decoding) {
-      this._decoding = createImageBitmap(this.piece.blob).then(bm => {
+      this._decoding = decodeImage(this.piece.blob).then(bm => {
         this.piece.canvas = bm;
         invalidateDisplay();
       });

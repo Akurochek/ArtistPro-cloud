@@ -31,6 +31,8 @@
 import { dlog } from './DebugLog.js';
 import { blobKey } from './BlobKey.js';
 import { keepLinesDown, shrinkKeepingLines } from './LineScale.js';
+import { compute } from './Compute.js';
+import { TILE_TYPE, canCompress } from './TileCodec.js';
 
 export const TILE = 512;
 const TILE_BYTES = TILE * TILE * 4;
@@ -95,6 +97,19 @@ const decodeLimit = makeLimiter(2);
 // unsmoothed: jagged lines that crawl from frame to frame)
 function decodeBlob(blob, size = null, urgent = false, quality = 'low') {
   return decodeLimit(async () => {
+    // the app's own format: unpacked on the background thread
+    if (blob.type === TILE_TYPE) {
+      const r = await compute('decodeTile', { bytes: await blob.arrayBuffer() });
+      const img = new ImageData(new Uint8ClampedArray(r.data), r.w, r.h);
+      if (size) {
+        try {
+          return await createImageBitmap(img, { resizeWidth: size.width, resizeHeight: size.height, resizeQuality: quality });
+        } catch {
+          // resize options unsupported — full size
+        }
+      }
+      return createImageBitmap(img);
+    }
     if (size) {
       try {
         return await createImageBitmap(blob, { resizeWidth: size.width, resizeHeight: size.height, resizeQuality: quality });
@@ -116,7 +131,24 @@ export function releaseCanvas(canvas) {
   canvas.height = 0;
 }
 
-export function encodeCanvas(canvas, encoding) {
+// any picture blob (the app's own format or PNG/JPEG) -> an ImageBitmap
+export function decodeImage(blob) {
+  return decodeBlob(blob);
+}
+
+// a drawing: the app's own format (TileCodec.js) — smaller than PNG and
+// quicker to make; PNG where the browser can't compress; a video layer: JPEG
+export async function encodeCanvas(canvas, encoding) {
+  if (encoding !== 'jpeg' && canCompress() && canvas.width && canvas.height) {
+    try {
+      const { width: w, height: h } = canvas;
+      const data = canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, h).data;
+      const r = await compute('encodeTile', { data: data.buffer, w, h }, [data.buffer]);
+      return new Blob([r.bytes], { type: TILE_TYPE });
+    } catch {
+      // fall back to PNG
+    }
+  }
   const type = encoding === 'jpeg' ? 'image/jpeg' : 'image/png';
   return new Promise((resolve, reject) => {
     canvas.toBlob(blob => (blob ? resolve(blob) : reject(new Error('Не удалось закодировать кадр'))), type, JPEG_QUALITY);

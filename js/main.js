@@ -16,7 +16,7 @@ import { pathBoundingBox, extractRegions, clearMaskArea, clearMaskOnContext, reg
 import { putProject, detachBlobs } from './Storage.js';
 import { serializeLayers, restoreLayers, makeThumbnail } from './ProjectLayers.js';
 import { fitLayerPixels } from './ProjectFormat.js';
-import { Frame, encodeCanvas, releaseCanvas, residentStats, isTransparent, newTileCanvas, tileRange, setPreviewSize, previewSizeNow, dropAllPreviews, releaseFullFrames, TILE } from './Frame.js';
+import { Frame, encodeCanvas, releaseCanvas, residentStats, isTransparent, newTileCanvas, tileRange, setPreviewSize, previewSizeNow, dropAllPreviews, releaseFullFrames, TILE, decodeImage } from './Frame.js';
 import { Timeline } from './Timeline.js';
 import { openExportDialog, showExportProgress, updateExportProgress, hideExportDialog } from './ExportDialog.js';
 import { openBackgroundDialog } from './BackgroundDialog.js';
@@ -279,7 +279,7 @@ export async function startEditor(choice) {
         if (f.legacy) {
           let size = null;
           try {
-            const b = await createImageBitmap(f.legacy.blob);
+            const b = await decodeImage(f.legacy.blob);
             size = [b.width, b.height];
             b.close();
           } catch { /* undecodable */ }
@@ -3440,7 +3440,7 @@ export async function startEditor(choice) {
             sctx.clearRect(0, 0, TILE, TILE);
             const base = template.get(k);
             if (base && !base.canvas && base.blob) {
-              const bm = await createImageBitmap(base.blob);
+              const bm = await decodeImage(base.blob);
               base.canvas = newTileCanvas();
               base.canvas.getContext('2d').drawImage(bm, 0, 0);
               bm.close?.();
