@@ -788,10 +788,14 @@ export async function startEditor(choice) {
   function setLayersPanelOpen(open) {
     if (open) {
       showLayerOpacity();
-      // right above the frame strip (over the frame buttons, as they wait)
+      // above the button that opens it: the frame buttons stay there to use
       const app = document.getElementById('app').getBoundingClientRect();
-      const strip = document.getElementById('tracksContainer').getBoundingClientRect();
-      layersPanelEl.style.bottom = timelineBarEl.classList.contains('collapsed') ? '' : `${Math.round(app.bottom - strip.top + 8)}px`;
+      const row = timelineBarEl.querySelector('.timeline-controls').getBoundingClientRect();
+      const bottom = timelineBarEl.classList.contains('collapsed') ? 8 : Math.round(app.bottom - row.top + 6);
+      layersPanelEl.style.bottom = `${bottom}px`;
+      // as tall as fits under the top buttons (at most 440)
+      const room = app.height - bottom - 64;
+      layersPanelEl.style.height = `${Math.max(220, Math.min(440, room))}px`;
     }
     layersPanelEl.classList.toggle('open', open);
     layersBackdropEl.classList.toggle('show', open);
@@ -2378,7 +2382,20 @@ export async function startEditor(choice) {
     setLayersPanelOpen(!layersPanelEl.classList.contains('open'));
   });
 
-  layersBackdropEl.addEventListener('click', () => setLayersPanelOpen(false));
+  // any touch outside the open panel closes it. On a button the button does
+  // its thing too; on the canvas the touch only closes (no stray line).
+  // (Its own button and the strip's layer name open / close it themselves;
+  // a dialog it opened isn't "outside".)
+  document.addEventListener('pointerdown', e => {
+    if (!layersPanelEl.classList.contains('open')) return;
+    const t = e.target;
+    if (t.closest('#layersPanel, #layersToggleBtn, .track-label-menu, .modal-overlay')) return;
+    setLayersPanelOpen(false);
+    if (t.closest('#canvasWrap') && !t.closest('button, input, label')) {
+      e.stopPropagation();
+      e.preventDefault();
+    }
+  }, true);
 
   addLayerBtn.addEventListener('click', () => {
     // right over the selected layer

@@ -3204,3 +3204,10 @@ input.tween-count {
 #timelineBar .timeline-controls .frame-indicator {
   flex: 0 0 auto;
 }
+
+/* the layers panel closes on any touch outside it (main.js); nothing
+   under it is blocked any more */
+#layersBackdrop,
+#layersBackdrop.show {
+  pointer-events: none;
+}
