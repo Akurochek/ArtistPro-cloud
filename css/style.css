@@ -2148,3 +2148,10 @@ svg.icon {
   background: transparent;
   color: #d0d0d0;
 }
+
+/* where dragged frames would land */
+.tl-slot.tl-drop {
+  border-style: solid;
+  border-color: rgba(107, 152, 255, 0.9);
+  background: rgba(107, 152, 255, 0.15);
+}

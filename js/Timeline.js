@@ -65,6 +65,9 @@ export class Timeline {
     this.onMultiChange = callbacks.onMultiChange ?? (() => {});
     // (layer, frames, ticks): picked frames dragged that many ticks along
     this.onGroupDrop = callbacks.onGroupDrop ?? (() => {});
+    // (layer, frames, ticks) -> Map(frame -> tick): where every frame would
+    // be if these were dropped that many ticks along — shown while dragging
+    this.planDrop = callbacks.planDrop ?? (() => null);
 
     this.scrollEl = els.scrollEl;
     // the labels scroll up/down together with the tracks (only a couple of
@@ -421,6 +424,23 @@ export class Timeline {
     this.slotEl = document.createElement('div');
     this.slotEl.className = 'tl-slot';
     this.innerEl.appendChild(this.slotEl);
+    // where dragged frames would land
+    this.dropEl = document.createElement('div');
+    this.dropEl.className = 'tl-slot tl-drop';
+    this.dropEl.style.display = 'none';
+    this.innerEl.appendChild(this.dropEl);
+  }
+
+  _placeDrop(row, t, ticks) {
+    if (t == null || !row) {
+      this.dropEl.style.display = 'none';
+      return;
+    }
+    this.dropEl.style.display = '';
+    this.dropEl.style.left = `${t * this.pxPerTick + 2}px`;
+    this.dropEl.style.width = `${ticks * this.pxPerTick - 4}px`;
+    this.dropEl.style.top = `${row.offsetTop + 5}px`;
+    this.dropEl.style.height = `${row.offsetHeight - 10}px`;
   }
 
   _placeSlot() {
@@ -673,6 +693,9 @@ export class Timeline {
       if (layer !== this.layerManager.activeLayer || layer.ended || frameIndex !== layer.currentFrameIndex) return;
       // frames being picked: a tap on it adds it / takes it off (the cell's job)
       if (this.multi && this.multiLayer === layer) return;
+      // only the very edge (the grip) stretches: a finger anywhere else on
+      // the frame — even one the touch snapped to the handle — moves it
+      if (e.clientX < cell.getBoundingClientRect().right - 14) return;
       e.stopPropagation();
       e.preventDefault();
       const startX = e.clientX;
@@ -759,30 +782,62 @@ export class Timeline {
         ? (layer._tlCells || []).filter((c, i) => this.multi.has(layer.frames[i]))
         : [cell];
 
-      // where it starts now (tick), and where it would land
+      // where it starts now (tick)
       let origin = layer.start;
       for (let i = 0; i < frameIndex; i++) origin += layer.frameDurationAt(i);
       const px = this.pxPerTick;
-      let target = origin;
+      // the frames carried along, and every frame's tick now (for the preview)
+      const dragged = group.length > 1 ? [...this.multi] : [frame];
+      const starts = new Map();
+      {
+        let t = layer.start;
+        layer.frames.forEach((f, i) => {
+          starts.set(f, { t, cell: layer._tlCells?.[i] });
+          t += f.duration;
+        });
+      }
+      const draggedSet = new Set(dragged);
+      const firstDragged = dragged.reduce((a, f) => (starts.get(f).t < starts.get(a).t ? f : a));
+      const blockStart = starts.get(firstDragged).t;
+      const blockTicks = Math.max(...dragged.map(f => starts.get(f).t + f.duration)) - blockStart;
+      // which tick of the frame the finger holds — it lands with that tick
+      // under the finger
+      const grab = Math.floor((startX - cell.getBoundingClientRect().left) / px);
+      let delta = 0; // ticks along, where it would land
+      let shown = false;
 
       const scrollDelta = () => (scrollEl ? scrollEl.scrollLeft - startScroll : 0);
 
-      // follows the finger a tick at a time; the other frames stay put
+      // the dragged frames follow the finger; the others make room as they
+      // would on a drop, and the landing place is outlined
       const updateDrag = () => {
-        const dx = lastX - startX + scrollDelta();
-        target = Math.max(0, origin + Math.round(dx / px));
-        for (const c of group) c.style.transform = `translateX(${(target - origin) * px}px)`;
+        const shift = lastX - startX + scrollDelta();
+        for (const c of group) c.style.transform = `translateX(${shift}px)`;
+        const under = Math.floor((lastX - this.innerEl.getBoundingClientRect().left) / px);
+        const next = Math.max(-blockStart, under - grab - origin);
+        if (next === delta && shown) return;
+        delta = next;
+        shown = true;
+        const plan = delta ? this.planDrop(layer, dragged, delta) : null;
+        for (const [f, st] of starts) {
+          if (draggedSet.has(f) || !st.cell) continue;
+          const to = plan?.get(f);
+          st.cell.classList.add('shifting');
+          st.cell.style.transform = to == null || to === st.t ? '' : `translateX(${(to - st.t) * px}px)`;
+        }
+        this._placeDrop(layer._tlRow, plan ? plan.get(firstDragged) : null, blockTicks);
       };
 
       let autoRaf = 0;
+      // near either edge: the strip scrolls, gently
       const autoScroll = () => {
         autoRaf = 0;
         if (state !== 'drag' || !scrollEl) return;
         const r = scrollEl.getBoundingClientRect();
         const zone = 40;
         let v = 0;
-        if (lastX < r.left + zone) v = -Math.ceil((r.left + zone - lastX) / 4);
-        else if (lastX > r.right - zone) v = Math.ceil((lastX - (r.right - zone)) / 4);
+        if (lastX < r.left + zone) v = -Math.min(6, Math.ceil((r.left + zone - lastX) / 10));
+        else if (lastX > r.right - zone) v = Math.min(6, Math.ceil((lastX - (r.right - zone)) / 10));
         if (v) {
           scrollEl.scrollLeft += v;
           updateDrag();
@@ -834,15 +889,21 @@ export class Timeline {
           c.classList.remove('dragging');
           c.style.transform = '';
         }
+        for (const st of starts.values()) {
+          if (!st.cell) continue;
+          st.cell.classList.remove('shifting');
+          st.cell.style.transform = '';
+        }
+        this._placeDrop(null, null);
         cell.classList.remove('held', 'pick-ready');
         this._cellDragging = false;
         if (ev.type !== 'pointerup') return;
         const shortTap = !moved && performance.now() - downAt < SELECT_HOLD_MS;
         const pickKey = !touchLike && (ev.shiftKey || ev.ctrlKey || ev.metaKey);
         if (state === 'drag') {
-          if (target === origin) return;
-          if (group.length > 1) this.onGroupDrop(layer, [...this.multi], target - origin);
-          else this.onFrameDrop(layer, frameIndex, target);
+          if (!delta) return;
+          if (group.length > 1) this.onGroupDrop(layer, dragged, delta);
+          else this.onFrameDrop(layer, frameIndex, origin + delta);
         } else if ((state === 'pending' || state === 'held') && !moved) {
           if (pickKey || (!shortTap && touchLike) || (this.multi && this.multiLayer === layer)) this._toggleMulti(layer, frame);
           else this.onSelect(layer, frameIndex);

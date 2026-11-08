@@ -381,9 +381,19 @@ export async function startEditor(choice) {
       updateHistoryButtons();
     },
     onEndChange: () => scheduleSave(),
+    // one frame dropped: the same as picked frames (one rule for both)
     onFrameDrop: (layer, frameIndex, t) => {
       stopPlayback();
-      moveFrameTo(layer, frameIndex, t);
+      const frame = layer.frames[frameIndex];
+      const item = placedFrames(layer).find(it => it.frame === frame);
+      if (item) moveFrames(layer, [frame], t - item.t);
+    },
+    // while dragging: where every frame would be (Map frame -> tick)
+    planDrop: (layer, frames, ticks) => {
+      const pick = new Set(frames);
+      const picked = placedFrames(layer).filter(it => pick.has(it.frame));
+      if (!picked.length) return null;
+      return new Map(planFrames(layer, picked, picked[0].t + ticks).items.map(it => [it.frame, it.t]));
     },
     // frames picked together (held on the strip): their own bar
     onMultiChange: set => {
@@ -527,7 +537,7 @@ export async function startEditor(choice) {
 
   const overlay = new SelectionOverlay(display);
   // for tests / debugging from the console
-  window.__artist = { layerManager, view, display, history, tween: () => tweenEdit };
+  window.__artist = { layerManager, view, display, history, timeline, tween: () => tweenEdit };
 
   // --- all mutable state declared up front, before anything gets called ---
   let tool = 'brush';
@@ -2688,35 +2698,6 @@ export async function startEditor(choice) {
     return true;
   }
 
-  // a frame dragged to start at tick t: there if that's free; onto a frame
-  // as long as itself starting there, the two swap places; otherwise it
-  // stays where it was
-  function moveFrameTo(layer, frameIndex, t) {
-    const frame = layer.frames[frameIndex];
-    const items = placedFrames(layer);
-    const me = items.find(it => it.frame === frame);
-    if (!me) return;
-    const d = frame.duration;
-    if (freeAt(items, t, d, frame)) {
-      me.t = t;
-    } else {
-      const other = items.find(it => it.frame !== frame && it.t === t && it.frame.duration === d);
-      if (!other) {
-        timeline.render();
-        return;
-      }
-      other.t = me.t;
-      me.t = t;
-    }
-    applyLayout(layer, layoutOf(layer, items, t));
-    layerManager.setActive(layer.id);
-    layerManager.setPlayhead(t);
-    layersPanel.render();
-    timeline.render();
-    renderOnionSkin();
-    updateHistoryButtons();
-  }
-
   // inserts a new blank frame at insertAt and selects it — one undo step
   // (a copy of a frame: pull it longer by its handle)
   function addFrameAt(layer, insertAt) {
@@ -2795,12 +2776,10 @@ export async function startEditor(choice) {
   }
   // ---- frames picked together on the strip (Timeline.multi) ----
 
-  // the picked frames (as they lie, spacing kept) put down from tick `at`.
-  // Where that's free, they just go there; where it isn't, they go in and
-  // the frames from there on move right to make room (a frame they'd land
-  // in the middle of stays whole — they go right after it). `copies`:
-  // new frames to put down instead of moving the picked ones. One undo step
-  function putFrames(layer, picked, at, copies = null) {
+  // where everything would be with the picked frames put down from tick
+  // `at` (see putFrames) — the same answer the strip previews while
+  // dragging. -> { items: all frames [{ t, frame }], placed: the put ones }
+  function planFrames(layer, picked, at, copies = null) {
     const pick = new Set(picked.map(it => it.frame));
     const first = picked[0].t;
     const block = picked.map((it, i) => ({ frame: copies ? copies[i] : it.frame, off: it.t - first }));
@@ -2816,8 +2795,17 @@ export async function startEditor(choice) {
       for (const o of others) if (o.t >= t0) o.t += span;
     }
     const placed = block.map(b => ({ t: t0 + b.off, frame: b.frame }));
+    return { items: [...others, ...placed], placed };
+  }
+
+  // the picked frames (as they lie, spacing kept) put down from tick `at`.
+  // Where that's free, they just go there; where it isn't, they go in and
+  // the frames from there on move right to make room (a frame they'd land
+  // in the middle of stays whole — they go right after it). `copies`:
+  // new frames to put down instead of moving the picked ones. One undo step
+  function putFrames(layer, picked, at, copies = null) {
+    const { items, placed } = planFrames(layer, picked, at, copies);
     const current = !layer.ended && !isGap(layer.currentFrame) ? layer.currentFrame : null;
-    const items = [...others, ...placed];
     applyLayout(layer, layoutOf(layer, items, layerManager.playhead));
     // the selected frame keeps being the selected one, wherever it went
     // (copying: the first copy is)
