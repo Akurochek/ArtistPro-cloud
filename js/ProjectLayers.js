@@ -38,9 +38,13 @@ export function serializeLayers(layerManager) {
     // from the same place in the frame before (Frame._baseFor) — that one
     // must be encoded first
     for (const frame of layer.frames) if (frame.dirty) await frame.encode();
-    const frames = await Promise.all(layer.frames.map(async frame => {
-      // unchanged since the last save: the very same record (Storage.js
-      // then knows its part of the project is already stored)
+    // unchanged frames since the last save: the very same record (Storage.js
+    // then knows its part of the project is already stored) — found in one
+    // quick pass; only the changed ones are worked out (a long animation
+    // has tens of thousands of frames, a save after a stroke changes one)
+    const frames = new Array(layer.frames.length);
+    const changed = [];
+    layer.frames.forEach((frame, i) => {
       const m = motionIndex.has(frame.motion) ? `${motionIndex.get(frame.motion)}:${frame.version !== frame.motionVersion}` : '';
       const sig = `${frame.version}|${frame.guide ? frame.guide.version : -1}|${frame.duration}|${m}|${frame.gap && frame.isBlank ? 1 : 0}`;
       const c = frame._saved;
@@ -49,10 +53,13 @@ export function serializeLayers(layerManager) {
         c.sig = sig;
         c.opened = false;
       }
-      if (c && c.sig === sig && !frame.dirty && !frame.guide?.dirty) return c.rec;
+      if (c && c.sig === sig && !frame.dirty && !frame.guide?.dirty) frames[i] = c.rec;
+      else changed.push([frame, i, sig]);
+    });
+    await Promise.all(changed.map(async ([frame, i, sig]) => {
       const rec = await recordOf(frame);
       if (!frame.dirty && !frame.guide?.dirty) frame._saved = { sig, rec };
-      return rec;
+      frames[i] = rec;
     }));
     async function recordOf(frame) {
       const s = await frame.serialize();
