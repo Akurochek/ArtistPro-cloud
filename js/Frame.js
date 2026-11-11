@@ -930,6 +930,10 @@ export class Frame {
 // must release() it. null for a blank frame.
 export async function readFrameImage(frame, thumbSize = null) {
   if (frame.isBlank) return null;
+  if (thumbSize) {
+    const quick = await thumbFromTiles(frame, thumbSize);
+    if (quick) return quick;
+  }
   const { pixelWidth: pw, pixelHeight: ph } = frame.owner;
   let w = pw;
   let h = ph;
@@ -976,6 +980,42 @@ export async function readFrameImage(frame, thumbSize = null) {
     const small = shrinkKeepingLines(c, want.w, want.h);
     releaseCanvas(c);
     return { image: small, rect: { x: 0, y: 0, w: 1, h: 1 }, release: () => releaseCanvas(small) };
+  }
+  return { image: c, rect: { x: 0, y: 0, w: 1, h: 1 }, release: () => releaseCanvas(c) };
+}
+
+// a thumbnail with no work on the page: every tile decoded and shrunk
+// (keeping its lines) on the background threads, then just put in place.
+// null when a tile isn't in the app's own format or has changes not encoded
+// yet — readFrameImage then does it the old way
+async function thumbFromTiles(frame, thumbSize) {
+  if (frame.legacy) return null;
+  const { pixelWidth: pw, pixelHeight: ph } = frame.owner;
+  const W = Math.max(1, Math.round(typeof thumbSize === 'number' ? thumbSize : thumbSize.width));
+  const H = Math.max(1, Math.round(typeof thumbSize === 'number' ? thumbSize : thumbSize.height));
+  const tiles = frame.tilesIn({ x: 0, y: 0, w: pw, h: ph });
+  for (const t of tiles) if (t.dirty || !t.blob || t.blob.type !== TILE_TYPE) return null;
+  const kx = W / pw;
+  const ky = H / ph;
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const ctx = c.getContext('2d');
+  frame.pins++;
+  try {
+    await Promise.all(tiles.map(async t => {
+      const x0 = Math.round(t.tx * TILE * kx);
+      const y0 = Math.round(t.ty * TILE * ky);
+      const w = Math.max(1, Math.round((t.tx + 1) * TILE * kx) - x0);
+      const h = Math.max(1, Math.round((t.ty + 1) * TILE * ky) - y0);
+      const bitmap = await decodeLimit(async () => (await compute('decodeTile', {
+        bytes: await t.blob.arrayBuffer(), base: t.base ? await t.base.arrayBuffer() : null, bitmap: true, keepDown: { w, h }, keep: 0.8,
+      })).bitmap);
+      ctx.drawImage(bitmap, x0, y0, w, h);
+      bitmap.close?.();
+    }));
+  } finally {
+    frame.pins--;
   }
   return { image: c, rect: { x: 0, y: 0, w: 1, h: 1 }, release: () => releaseCanvas(c) };
 }

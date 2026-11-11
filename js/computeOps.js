@@ -33,12 +33,16 @@ export const OPS = {
   // handed over ready to draw), at size { width, height } if given
   // keepDown: a playback preview that size (square), shrunk here keeping
   // the lines (LineScale.js) — handed over ready
-  async decodeTile({ bytes, base, bitmap, size, quality, keepDown }, impl) {
+  // (keepDown: a number — square — or { w, h }; keep: how much of the
+  // strongest line each pixel keeps, 0.7 by default)
+  async decodeTile({ bytes, base, bitmap, size, quality, keepDown, keep }, impl) {
     const { data, w, h } = await decodeTile(new Uint8Array(bytes), impl, base ? new Uint8Array(base) : null);
     if (keepDown && bitmap && typeof createImageBitmap === 'function') {
-      const small = keepLinesDown(data, w, h, keepDown, keepDown, 0.7);
-      const bm = await createImageBitmap(new ImageData(small, keepDown, keepDown));
-      return { result: { bitmap: bm, w: keepDown, h: keepDown }, transfer: [bm] };
+      const kw = typeof keepDown === 'number' ? keepDown : keepDown.w;
+      const kh = typeof keepDown === 'number' ? keepDown : keepDown.h;
+      const small = keepLinesDown(data, w, h, kw, kh, keep ?? 0.7);
+      const bm = await createImageBitmap(new ImageData(small, kw, kh));
+      return { result: { bitmap: bm, w: kw, h: kh }, transfer: [bm] };
     }
     if (bitmap && typeof createImageBitmap === 'function') {
       const img = new ImageData(data, w, h);
