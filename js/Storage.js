@@ -137,7 +137,18 @@ export async function getProject(id) {
   if (!record) return null;
   let inline = false;
   mapBlobs(record, b => { inline = true; return b; });
-  return { ...resolveRefs(record, got), inlinePictures: inline };
+  const out = { ...resolveRefs(record, got), inlinePictures: inline };
+  // the chunks just read are stored already: their frame records known as
+  // such (the first save after opening then writes nothing it needn't)
+  out.layers?.forEach((l, i) => {
+    const keys = req.result.layers?.[i]?.chunks;
+    if (!keys || !Array.isArray(l.frames)) return;
+    keys.forEach((key, c) => {
+      const frames = l.frames.slice(c * CHUNK, (c + 1) * CHUNK);
+      if (frames.length) chunkMemo.set(frames[0], { frames, key });
+    });
+  });
+  return out;
 }
 
 // the record with each layer's frames put back together from its chunks

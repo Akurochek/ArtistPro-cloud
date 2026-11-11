@@ -44,6 +44,11 @@ export function serializeLayers(layerManager) {
       const m = motionIndex.has(frame.motion) ? `${motionIndex.get(frame.motion)}:${frame.version !== frame.motionVersion}` : '';
       const sig = `${frame.version}|${frame.guide ? frame.guide.version : -1}|${frame.duration}|${m}|${frame.gap && frame.isBlank ? 1 : 0}`;
       const c = frame._saved;
+      // (just opened: the record it was made from, while it's unchanged)
+      if (c?.opened && c.v === frame.version && c.gv === (frame.guide ? frame.guide.version : -1) && c.d === frame.duration) {
+        c.sig = sig;
+        c.opened = false;
+      }
       if (c && c.sig === sig && !frame.dirty && !frame.guide?.dirty) return c.rec;
       const rec = await recordOf(frame);
       if (!frame.dirty && !frame.guide?.dirty) frame._saved = { sig, rec };
@@ -131,6 +136,8 @@ export function restoreLayers(layerManager, savedLayers) {
         frame.guide.isGuide = true;
       }
       if (f.gap) frame.gap = true;
+      // what it was opened from: saved again as is while it's unchanged
+      frame._saved = { opened: true, rec: f, v: frame.version, gv: frame.guide ? frame.guide.version : -1, d: frame.duration };
       return frame;
     }));
     const motions = (saved.motions ?? []).map(m => restoreMotion(layer.frames, m));
