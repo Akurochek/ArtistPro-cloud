@@ -1,11 +1,15 @@
-import { blobKey, rememberKey } from './BlobKey.js';
+import { blobKey, rememberKey, hashBytes } from './BlobKey.js';
 
 const DB_NAME = 'artist-db';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 const STORE = 'projects';
 // pictures, one entry each, keyed by a hash of their content (BlobKey) —
 // shared by every project (and every frame) that holds the same picture
 const BLOBS = 'blobs';
+// a layer's frames, CHUNK at a time, keyed by a hash of their content —
+// like the pictures: written once, shared, gone when nothing refers to it
+const CHUNKS = 'chunks';
+const CHUNK = 256;
 
 // A project is stored as a small record whose pictures are references
 // ({ $blob: key }) to BLOBS. Saving writes only pictures not stored yet,
@@ -27,6 +31,7 @@ function openDB() {
         store.createIndex('updatedAt', 'updatedAt');
       }
       if (!db.objectStoreNames.contains(BLOBS)) db.createObjectStore(BLOBS);
+      if (!db.objectStoreNames.contains(CHUNKS)) db.createObjectStore(CHUNKS);
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -114,40 +119,122 @@ export async function listProjects() {
 // from before pictures were stored apart (they came inline)
 export async function getProject(id) {
   const d = await db();
-  const tx = d.transaction([STORE, BLOBS], 'readonly');
+  const tx = d.transaction([STORE, BLOBS, CHUNKS], 'readonly');
   const req = tx.objectStore(STORE).get(id);
   let got = null;
+  let record = null;
   req.onsuccess = () => {
     if (!req.result) return;
-    const keys = new Set();
-    eachRef(req.result, k => keys.add(k));
-    got = readBlobs(tx, keys);
+    // its layers' frames first (stored apart, a chunk at a time), then the pictures
+    readChunks(tx, req.result, rec => {
+      record = rec;
+      const keys = new Set();
+      eachRef(rec, k => keys.add(k));
+      got = readBlobs(tx, keys);
+    });
   };
   await done(tx);
-  if (!req.result) return null;
+  if (!record) return null;
   let inline = false;
-  mapBlobs(req.result, b => { inline = true; return b; });
-  return { ...resolveRefs(req.result, got), inlinePictures: inline };
+  mapBlobs(record, b => { inline = true; return b; });
+  return { ...resolveRefs(record, got), inlinePictures: inline };
+}
+
+// the record with each layer's frames put back together from its chunks
+// (in the same transaction), then then(record)
+function readChunks(tx, rec, then) {
+  const keys = [...new Set((rec.layers ?? []).flatMap(l => l.chunks ?? []))];
+  if (!keys.length) {
+    then(rec);
+    return;
+  }
+  const store = tx.objectStore(CHUNKS);
+  const chunks = new Map();
+  let left = keys.length;
+  for (const key of keys) {
+    const r = store.get(key);
+    r.onsuccess = () => {
+      chunks.set(key, r.result ?? []);
+      if (--left) return;
+      then({
+        ...rec,
+        layers: rec.layers.map(l => {
+          if (!l.chunks) return l;
+          const { chunks: list, ...rest } = l;
+          return { ...rest, frames: list.flatMap(k => chunks.get(k) ?? []) };
+        }),
+      });
+    };
+  }
+}
+
+// what's known stored: a chunk's first frame record -> { frames, key } —
+// the frames records come back the same objects while unchanged
+// (ProjectLayers.js), so an unchanged chunk is recognised without
+// looking inside it
+const chunkMemo = new WeakMap();
+
+function chunkKnown(frames) {
+  const m = chunkMemo.get(frames[0]);
+  if (!m || m.frames.length !== frames.length) return null;
+  for (let i = 0; i < frames.length; i++) if (m.frames[i] !== frames[i]) return null;
+  return m.key;
 }
 
 // saves the record; returns its id (new or existing). Only pictures not
 // stored yet are written; the record itself is small
 export async function putProject(record) {
+  // each layer's frames as chunks: unchanged ones (most) only referred to
+  const fresh = []; // { frames, key: null } still to store
+  const layerChunks = (record.layers ?? []).map(layer => {
+    if (!Array.isArray(layer.frames) || !layer.frames.length || layer.kind === 'object') return null;
+    const list = [];
+    for (let i = 0; i < layer.frames.length; i += CHUNK) {
+      const frames = layer.frames.slice(i, i + CHUNK);
+      const known = chunkKnown(frames);
+      const c = { frames, key: known };
+      if (!known) fresh.push(c);
+      list.push(c);
+    }
+    return list;
+  });
+  const top = {
+    ...record,
+    layers: (record.layers ?? []).map((layer, i) => {
+      if (!layerChunks[i]) return layer;
+      const { frames, ...rest } = layer;
+      return { ...rest, chunks: layerChunks[i] };
+    }),
+  };
   // keys first: hashing reads bytes, and a transaction can't wait for that
   const blobs = new Map(); // key -> Blob
   const keyOf = new Map(); // Blob -> key
   const found = [];
-  mapBlobs(record, b => { found.push(b); return b; });
+  const seek = v => mapBlobs(v, b => { found.push(b); return b; });
+  seek({ ...top, layers: top.layers.map(l => (l.chunks ? { ...l, chunks: null } : l)) });
+  for (const c of fresh) seek(c.frames);
   for (const b of found) {
     if (keyOf.has(b)) continue;
     const key = await blobKey(b);
     keyOf.set(b, key);
     blobs.set(key, b);
   }
-  const stored = mapBlobs(record, b => ({ $blob: keyOf.get(b) }));
+  const ref = b => ({ $blob: keyOf.get(b) });
+  const enc = new TextEncoder();
+  const chunkValues = new Map(); // key -> stored frames
+  for (const c of fresh) {
+    const stored = mapBlobs(c.frames, ref);
+    c.key = `c${hashBytes(enc.encode(JSON.stringify(stored)))}`;
+    chunkValues.set(c.key, stored);
+  }
+  const stored = mapBlobs(
+    { ...top, layers: top.layers.map(l => (l.chunks ? { ...l, chunks: null } : l)) },
+    ref,
+  );
+  stored.layers = stored.layers.map((l, i) => (layerChunks[i] ? { ...l, chunks: layerChunks[i].map(c => c.key) } : l));
   delete stored.inlinePictures;
   const d = await db();
-  const tx = d.transaction([STORE, BLOBS], 'readwrite');
+  const tx = d.transaction([STORE, BLOBS, CHUNKS], 'readwrite');
   const bs = tx.objectStore(BLOBS);
   for (const [key, blob] of blobs) {
     // never over an existing one: the Blob read from it may be in use
@@ -156,8 +243,16 @@ export async function putProject(record) {
       if (req.result === undefined) bs.put(blob, key);
     };
   }
+  const cs = tx.objectStore(CHUNKS);
+  for (const [key, value] of chunkValues) {
+    const req = cs.getKey(key);
+    req.onsuccess = () => {
+      if (req.result === undefined) cs.put(value, key);
+    };
+  }
   const put = tx.objectStore(STORE).put(stored);
   await done(tx);
+  for (const c of fresh) chunkMemo.set(c.frames[0], { frames: c.frames, key: c.key });
   return put.result;
 }
 
@@ -191,24 +286,41 @@ export async function duplicateProject(id, name) {
 // slip in between. Returns how many went
 export async function collectGarbage() {
   const d = await db();
-  const tx = d.transaction([STORE, BLOBS], 'readwrite');
-  const records = tx.objectStore(STORE).getAll();
-  const keys = tx.objectStore(BLOBS).getAllKeys();
+  const tx = d.transaction([STORE, BLOBS, CHUNKS], 'readwrite');
   let removed = 0;
-  const sweep = () => {
-    if (records.readyState !== 'done' || keys.readyState !== 'done') return;
+  const records = tx.objectStore(STORE).getAll();
+  records.onsuccess = () => {
+    const usedChunks = new Set();
     const used = new Set();
-    for (const r of records.result) eachRef(r, k => used.add(k));
-    const bs = tx.objectStore(BLOBS);
-    for (const k of keys.result) {
-      if (!used.has(k)) {
-        bs.delete(k);
-        removed++;
-      }
+    for (const r of records.result) {
+      eachRef(r, k => used.add(k));
+      for (const l of r.layers ?? []) for (const k of l.chunks ?? []) usedChunks.add(k);
     }
+    // chunks: the used ones' pictures count; the rest go
+    const cur = tx.objectStore(CHUNKS).openCursor();
+    cur.onsuccess = () => {
+      const c = cur.result;
+      if (c) {
+        if (usedChunks.has(c.key)) eachRef(c.value, k => used.add(k));
+        else {
+          c.delete();
+          removed++;
+        }
+        c.continue();
+        return;
+      }
+      const keys = tx.objectStore(BLOBS).getAllKeys();
+      keys.onsuccess = () => {
+        const bs = tx.objectStore(BLOBS);
+        for (const k of keys.result) {
+          if (!used.has(k)) {
+            bs.delete(k);
+            removed++;
+          }
+        }
+      };
+    };
   };
-  records.addEventListener('success', sweep);
-  keys.addEventListener('success', sweep);
   await done(tx);
   return removed;
 }

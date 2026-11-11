@@ -39,6 +39,17 @@ export function serializeLayers(layerManager) {
     // must be encoded first
     for (const frame of layer.frames) if (frame.dirty) await frame.encode();
     const frames = await Promise.all(layer.frames.map(async frame => {
+      // unchanged since the last save: the very same record (Storage.js
+      // then knows its part of the project is already stored)
+      const m = motionIndex.has(frame.motion) ? `${motionIndex.get(frame.motion)}:${frame.version !== frame.motionVersion}` : '';
+      const sig = `${frame.version}|${frame.guide ? frame.guide.version : -1}|${frame.duration}|${m}|${frame.gap && frame.isBlank ? 1 : 0}`;
+      const c = frame._saved;
+      if (c && c.sig === sig && !frame.dirty && !frame.guide?.dirty) return c.rec;
+      const rec = await recordOf(frame);
+      if (!frame.dirty && !frame.guide?.dirty) frame._saved = { sig, rec };
+      return rec;
+    }));
+    async function recordOf(frame) {
       const s = await frame.serialize();
       // guide: the frame's fill borders (tiles), if it has any
       const guide = s.guide?.length ? s.guide : undefined;
@@ -50,7 +61,7 @@ export function serializeLayers(layerManager) {
       if (frame.gap && frame.isBlank) return { duration: frame.duration, tiles: [], tileSize: TILE, gap: true };
       if (s.tiles) return { duration: frame.duration, tiles: s.tiles, tileSize: TILE, guide, ...motion };
       return { duration: frame.duration, blob: s.blob, rect: rectFromExtent(layer, s.extent), guide, ...motion };
-    }));
+    }
     // pixels: the scale the tiles are drawn at — so a later version that
     // draws at another one can convert them (ProjectFormat.fitLayerPixels)
     return {

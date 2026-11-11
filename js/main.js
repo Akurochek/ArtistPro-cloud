@@ -172,6 +172,7 @@ export async function startEditor(choice) {
       if ((await doSave()) && !saveTimer) saveBtn.classList.remove('unsaved');
     }, 800);
   }
+  let lastThumb = null;
   // returns the saved record, or null (nothing saved); why: for the log
   async function doSave(why = 'auto') {
     if (floatingFragment) return null; // don't persist a piece mid-air — save again once it's dropped
@@ -179,7 +180,13 @@ export async function startEditor(choice) {
     const layers = await serializeLayers(layerManager);
     const t1 = performance.now();
     const activeLayerIndex = layerManager.layers.indexOf(layerManager.activeLayer);
-    const thumbnail = await makeThumbnail(layerManager, docWidth, docHeight);
+    // the home screen's picture: autosaves remake it at most every 20 s
+    // (it takes a while on a big project); any other save always
+    const now = Date.now();
+    if (why !== 'auto' || !lastThumb || now - lastThumb.at > 20000) {
+      lastThumb = { at: now, blob: await makeThumbnail(layerManager, docWidth, docHeight) };
+    }
+    const thumbnail = lastThumb.blob;
     const t2 = performance.now();
     const record = {
       docWidth, docHeight, activeLayerIndex, layers, thumbnail,
