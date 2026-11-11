@@ -433,3 +433,55 @@ pub unsafe extern "C" fn tile_decode(bytes: *const u8, len: usize, base: *const 
     unpack_planes(planes.as_ptr(), n, out);
     0
 }
+
+// ---- merging two tiles (js/MergeLayers.js) ----
+// low and up: tile pictures (either may be absent: len 0), each with its
+// base if it's a difference and its layer's opacity (0..1). up is laid over
+// low. Returns 0: the merged tile's bytes in RESULT, 3: nothing there
+// (all transparent), < 0: a picture couldn't be read.
+
+unsafe fn read_tile(bytes: *const u8, len: usize, base: *const u8, base_len: usize, n: usize) -> Result<Vec<u8>, i32> {
+    let mut out = alloc::vec![0u8; n * 4];
+    if len == 0 {
+        return Ok(out);
+    }
+    let r = tile_decode(bytes, len, base, base_len, out.as_mut_ptr());
+    if r != 0 { Err(r) } else { Ok(out) }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tile_merge(
+    low: *const u8, low_len: usize, low_base: *const u8, low_base_len: usize, low_op: f32,
+    up: *const u8, up_len: usize, up_base: *const u8, up_base_len: usize, up_op: f32,
+    w: usize, h: usize,
+) -> i32 {
+    let n = w * h;
+    let a = match read_tile(low, low_len, low_base, low_base_len, n) { Ok(v) => v, Err(e) => return e };
+    let b = match read_tile(up, up_len, up_base, up_base_len, n) { Ok(v) => v, Err(e) => return e };
+    let mut out = alloc::vec![0u8; n * 4];
+    let mut any = false;
+    for i in 0..n {
+        let j = i * 4;
+        let al = a[j + 3] as f32 / 255.0 * low_op;
+        let au = b[j + 3] as f32 / 255.0 * up_op;
+        let ao = au + al * (1.0 - au);
+        if ao <= 0.0 {
+            continue;
+        }
+        any = true;
+        let k = al * (1.0 - au);
+        for c in 0..3 {
+            let v = (b[j + c] as f32 * au + a[j + c] as f32 * k) / ao;
+            out[j + c] = (v + 0.5).min(255.0) as u8;
+        }
+        out[j + 3] = (ao * 255.0 + 0.5).min(255.0) as u8;
+    }
+    let res = &mut *core::ptr::addr_of_mut!(RESULT);
+    if !any || out.chunks_exact(4).all(|p| p[3] == 0) {
+        *res = Vec::new();
+        return 3;
+    }
+    let planes = planes_of(&out, n);
+    *res = header(MAGIC_FULL, w, h, &miniz_oxide::deflate::compress_to_vec(&planes, LEVEL));
+    0
+}

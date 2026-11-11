@@ -124,5 +124,20 @@ function wrap(x) {
     return { data, w, h };
   }
 
-  return { hashBytes, floodFillPixels, warpPixels, packPlanes, unpackPlanes, tileEncode, tileDecode };
+  // two tile pictures (either null) laid one over the other -> the merged
+  // picture's bytes, or null (nothing there)
+  function tileMerge(low, lowBase, lowOp, up, upBase, upOp) {
+    const any = low || up;
+    const w = any[4] | (any[5] << 8);
+    const h = any[6] | (any[7] << 8);
+    const p = [low, lowBase, up, upBase].map(b => (b ? put(b) : 0));
+    const len = b => (b ? b.length : 0);
+    const r = x.tile_merge(p[0], len(low), p[1], len(lowBase), lowOp, p[2], len(up), p[3], len(upBase), upOp, w, h);
+    [low, lowBase, up, upBase].forEach((b, i) => { if (b) x.dealloc(p[i], b.length); });
+    if (r === 3) return null;
+    if (r !== 0) throw new Error('картинка повреждена');
+    return u8().slice(x.result_ptr(), x.result_ptr() + x.result_len());
+  }
+
+  return { hashBytes, floodFillPixels, warpPixels, packPlanes, unpackPlanes, tileEncode, tileDecode, tileMerge };
 }

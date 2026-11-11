@@ -16,6 +16,17 @@ export const OPS = {
     return { result: { bytes: bytes.buffer, delta }, transfer: [bytes.buffer] };
   },
 
+  // two tile pictures laid over each other (Rust only — the caller falls
+  // back to canvases without it): args { low, lowBase, lowOp, up, upBase,
+  // upOp } (ArrayBuffers or null) -> { bytes (ArrayBuffer) | null, none }
+  mergeTile({ low, lowBase, lowOp, up, upBase, upOp }, impl) {
+    if (!impl.tileMerge) return { result: { unsupported: true }, transfer: [] };
+    const u = b => (b ? new Uint8Array(b) : null);
+    const out = impl.tileMerge(u(low), u(lowBase), lowOp, u(up), u(upBase), upOp);
+    if (!out) return { result: { bytes: null }, transfer: [] };
+    return { result: { bytes: out.buffer }, transfer: [out.buffer] };
+  },
+
   // and back: args { bytes (ArrayBuffer) } -> { data (RGBA ArrayBuffer), w, h }
   // bitmap: made into an ImageBitmap right there (in the background thread:
   // handed over ready to draw), at size { width, height } if given

@@ -59,7 +59,7 @@ function startWorker(logEngine) {
 // are read side by side — as the browser does with PNG
 let main = null;
 let tilePool = null;
-const TILE_OPS = new Set(['encodeTile', 'decodeTile']);
+const TILE_OPS = new Set(['encodeTile', 'decodeTile', 'mergeTile']);
 
 function tileSlot() {
   if (!tilePool) {

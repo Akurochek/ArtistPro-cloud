@@ -9,6 +9,8 @@
 // (a short layer looping) reuses the same encoded tiles.
 
 import { Frame, TILE, encodeCanvas, isTransparent, newTileCanvas, releaseCanvas } from './Frame.js';
+import { compute } from './Compute.js';
+import { TILE_TYPE } from './TileCodec.js';
 
 // the tiles of a and b laid over each other ({ x, y, blob } list).
 // parts: [{ frame, opacity, clip }] bottom first; clip: { w, h } — only
@@ -64,6 +66,48 @@ async function mergePair(lower, fl, upper, fu, encoding) {
   }
 }
 
+// the quick way, without canvases: tiles one of the two has alone are
+// taken as they are (opacity 1); where both have one, the two are laid over
+// each other in Rust on the background threads. null: not possible here
+// (a video layer, an old one-image frame, no Rust) — then mergePair
+async function mergePairFast(lower, fl, upper, fu) {
+  if (lower.encoding === 'jpeg' || upper.encoding === 'jpeg') return null;
+  for (const f of [fl, fu, fl?.guide, fu?.guide]) {
+    if (!f) continue;
+    if (f.legacy) return null;
+    if (f.dirty) await f.encode(); // (drawn on, not encoded yet)
+    for (const t of f.tiles.values()) if (!t.blob || t.blob.type !== TILE_TYPE) return null;
+  }
+  const merge = async (a, aOp, b, bOp) => {
+    const keys = new Set();
+    for (const f of [a, b]) if (f) for (const k of f.tiles.keys()) keys.add(k);
+    const out = await Promise.all([...keys].map(async k => {
+      const ta = a?.tiles.get(k);
+      const tb = b?.tiles.get(k);
+      const [x, y] = k.split(',').map(Number);
+      const keep = t => (t.base ? { x, y, blob: t.blob, base: t.base } : { x, y, blob: t.blob });
+      if (ta && !tb && aOp === 1) return keep(ta);
+      if (tb && !ta && bOp === 1) return keep(tb);
+      const buf = async bl => (bl ? bl.arrayBuffer() : null);
+      const r = await compute('mergeTile', {
+        low: await buf(ta?.blob), lowBase: await buf(ta?.base), lowOp: aOp,
+        up: await buf(tb?.blob), upBase: await buf(tb?.base), upOp: bOp,
+      });
+      if (r.unsupported) throw new Error('unsupported');
+      return r.bytes ? { x, y, blob: new Blob([r.bytes], { type: TILE_TYPE }) } : null;
+    }));
+    return out.filter(Boolean);
+  };
+  try {
+    const tiles = await merge(fl, lower.opacity, fu, upper.opacity);
+    const guide = await merge(fl?.guide, 1, fu?.guide, 1);
+    return { tiles, guide };
+  } catch (e) {
+    if (e.message === 'unsupported') return null;
+    throw e;
+  }
+}
+
 // works out the merged frames for upper + the layer under it; returns
 // { lower, frames, encoding } — the caller swaps them in. onProgress(done, total)
 export async function mergeDown(layerManager, upper, onProgress) {
@@ -90,26 +134,43 @@ export async function mergeDown(layerManager, upper, onProgress) {
   // JPEG only if both were (opaque video on video); anything else keeps
   // transparency
   const encoding = lower.encoding === 'jpeg' && upper.encoding === 'jpeg' ? 'jpeg' : 'png';
-  const made = new Map(); // "lower index,upper index" -> merged tiles
-  const frames = [];
-  for (let k = 0; k < sorted.length; k++) {
-    const t0 = sorted[k];
+  const made = new Map(); // "lower index,upper index" -> promise of merged tiles
+  const pieces = sorted.map((t0, k) => {
     const t1 = k + 1 < sorted.length ? sorted[k + 1] : T;
     const li = lower.frameIndexAtTime(t0);
     const ui = upper.frameIndexAtTime(t0);
-    const key = `${li},${ui}`;
-    let m = made.get(key);
-    if (!m) {
-      m = await mergePair(lower, lower.frames[li] ?? null, upper, upper.frames[ui] ?? null, encoding);
-      made.set(key, m);
+    return { duration: t1 - t0, key: `${li},${ui}`, li, ui };
+  });
+  // a few pairs at once (the background threads work side by side); the
+  // canvas way one at a time
+  let done = 0;
+  const work = async p => {
+    if (!made.has(p.key)) {
+      const fl = lower.frames[p.li] ?? null;
+      const fu = upper.frames[p.ui] ?? null;
+      made.set(p.key, (async () => (await mergePairFast(lower, fl, upper, fu)) ?? mergePair(lower, fl, upper, fu, encoding))());
     }
-    const f = Frame.fromTiles(lower, t1 - t0, m.tiles);
+    const m = await made.get(p.key);
+    onProgress?.(++done, pieces.length);
+    return m;
+  };
+  const results = new Array(pieces.length);
+  let next = 0;
+  const lane = async () => {
+    while (next < pieces.length) {
+      const k = next++;
+      results[k] = await work(pieces[k]);
+    }
+  };
+  await Promise.all([lane(), lane(), lane(), lane()]);
+  const frames = pieces.map((p, k) => {
+    const m = results[k];
+    const f = Frame.fromTiles(lower, p.duration, m.tiles);
     if (m.guide.length) {
-      f.guide = Frame.fromTiles(lower, t1 - t0, m.guide);
+      f.guide = Frame.fromTiles(lower, p.duration, m.guide);
       f.guide.isGuide = true;
     }
-    frames.push(f);
-    onProgress?.(k + 1, sorted.length);
-  }
+    return f;
+  });
   return { lower, frames, encoding };
 }
