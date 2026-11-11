@@ -3886,7 +3886,7 @@ export async function startEditor(choice) {
       try {
         const blob = await exportProjectBackup(layerManager, { docWidth, docHeight, name: projectName, cameraPixels: [layerManager.layers[0].pixelWidth, layerManager.layers[0].pixelHeight] });
         hideExportDialog();
-        await shareOrDownload(blob, `artist-backup-${Date.now()}.json`);
+        await shareOrDownload(blob, `artist-backup-${Date.now()}.artist`);
       } catch (e) {
         hideExportDialog();
         alert('Не удалось создать бэкап: ' + e.message);

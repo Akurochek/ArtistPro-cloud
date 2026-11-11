@@ -1,10 +1,15 @@
-// Whole-project backup: bundles every layer/frame + background into one
-// self-contained JSON file (frames as data: URLs) that can be saved outside
-// the browser (Files app, cloud drive) and re-imported later as a new
-// project — so work doesn't depend solely on this origin's IndexedDB
-// surviving. Deliberately plain JSON, not a zip: no external library, and
-// this is a rarely-used, user-initiated action, so the base64 size overhead
-// doesn't matter the way it would on a hot path.
+// Whole-project backup: one file that can be saved outside the browser
+// (Files app, cloud drive) and imported later as a new project — so work
+// doesn't depend only on this origin's storage surviving.
+//
+// The file (version 2): "ARTBAK2\n", 4 bytes (little end first): the
+// length of the description, the description (JSON: the saved project as
+// doSave() builds it, every picture replaced by { $p: n }, plus
+// pictures: [{ type, size }]), then the pictures one after another, each
+// once however many frames use it. Made from the pictures as they are (no
+// copying, no text encoding) and read back as slices of the file — a
+// project of hours of animation fits. Version 1 files (one JSON with
+// pictures as data: URLs) are still read.
 
 import { serializeLayers } from './ProjectLayers.js';
 import { decodeImage } from './Frame.js';
@@ -28,7 +33,103 @@ async function dataURLToBlob(dataURL) {
 const tilesToData = tiles => Promise.all(tiles.map(async t => ({ x: t.x, y: t.y, image: await blobToDataURL(t.blob), ...(t.base ? { base: await blobToDataURL(t.base) } : {}) })));
 const tilesFromData = tiles => Promise.all(tiles.map(async t => ({ x: t.x, y: t.y, blob: await dataURLToBlob(t.image), ...(t.base ? { base: await dataURLToBlob(t.base) } : {}) })));
 
+const MAGIC = 'ARTBAK2\n';
+
+// value with every Blob in it replaced by f(blob) (objects/arrays copied)
+function mapBlobs(value, f) {
+  if (value instanceof Blob) return f(value);
+  if (Array.isArray(value)) return value.map(v => mapBlobs(v, f));
+  if (value && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
+    const out = {};
+    for (const k of Object.keys(value)) out[k] = mapBlobs(value[k], f);
+    return out;
+  }
+  return value;
+}
+
+// the saved form of the project -> the backup file
 export async function exportProjectBackup(layerManager, meta) {
+  const layers = await serializeLayers(layerManager);
+  const project = {
+    docWidth: meta.docWidth,
+    docHeight: meta.docHeight,
+    name: meta.name,
+    playhead: layerManager.playhead,
+    startTime: layerManager.startTime ?? null,
+    endTime: layerManager.endTime ?? null,
+    backgroundMode: layerManager.backgroundMode,
+    backgroundColor: layerManager.backgroundColor,
+    backgroundImageBlob: layerManager.backgroundMode === 'image' ? layerManager.backgroundImageBlob ?? null : null,
+    layers,
+  };
+  // each picture once (the same Blob is used by many frames)
+  const index = new Map();
+  const pictures = [];
+  const described = mapBlobs(project, b => {
+    let n = index.get(b);
+    if (n === undefined) {
+      n = pictures.length;
+      index.set(b, n);
+      pictures.push(b);
+    }
+    return { $p: n };
+  });
+  described.pictures = pictures.map(b => ({ type: b.type, size: b.size }));
+  const json = new TextEncoder().encode(JSON.stringify(described));
+  const len = new Uint8Array(4);
+  new DataView(len.buffer).setUint32(0, json.length, true);
+  return new Blob([MAGIC, len, json, ...pictures], { type: 'application/octet-stream' });
+}
+
+// a version 2 file -> a project record ready for putProject()
+async function importV2(file) {
+  const head = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+  const len = new DataView(head.buffer).getUint32(8, true);
+  let data;
+  try {
+    data = JSON.parse(await file.slice(12, 12 + len).text());
+  } catch {
+    throw new Error('Файл повреждён');
+  }
+  // the pictures: slices of the file, read when needed
+  let at = 12 + len;
+  const pics = (data.pictures ?? []).map(p => {
+    const b = file.slice(at, at + p.size, p.type);
+    at += p.size;
+    return b;
+  });
+  if (at > file.size) throw new Error('Файл обрезан — картинок не хватает');
+  const isPic = v => v && typeof v === 'object' && typeof v.$p === 'number' && Object.keys(v).length === 1;
+  const back = v => {
+    if (isPic(v)) return pics[v.$p] ?? null;
+    if (Array.isArray(v)) return v.map(back);
+    if (v && typeof v === 'object') {
+      const out = {};
+      for (const k of Object.keys(v)) out[k] = back(v[k]);
+      return out;
+    }
+    return v;
+  };
+  const p = back(data);
+  return {
+    docWidth: p.docWidth,
+    docHeight: p.docHeight,
+    activeLayerIndex: 0,
+    layers: p.layers,
+    thumbnail: null, // made on its first save in the editor
+    playhead: p.playhead || 0,
+    startTime: p.startTime ?? null,
+    endTime: p.endTime ?? null,
+    backgroundMode: p.backgroundMode || 'color',
+    backgroundColor: p.backgroundColor || '#ffffff',
+    backgroundImageBlob: p.backgroundImageBlob ?? null,
+    name: `${p.name || 'Без названия'} (импорт)`,
+    updatedAt: Date.now(),
+  };
+}
+
+// version 1: one JSON, pictures as data: URLs
+export async function exportProjectBackupV1(layerManager, meta) {
   // same encoded frames autosave uses (only changed ones get re-encoded);
   // a blank frame is image: null
   const serialized = await serializeLayers(layerManager);
@@ -128,6 +229,8 @@ async function makeBackupThumbnail(data, maxSize = 300) {
 // — i.e. the same shape doSave() in main.js builds, so it opens exactly like
 // any other saved project.
 export async function importProjectBackup(file) {
+  const magic = await file.slice(0, MAGIC.length).text();
+  if (magic === MAGIC) return importV2(file);
   const text = await file.text();
   let data;
   try {
