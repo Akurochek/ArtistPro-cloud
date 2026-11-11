@@ -13,6 +13,7 @@
 
 import { serializeLayers } from './ProjectLayers.js';
 import { decodeImage } from './Frame.js';
+import { blobKey, rememberKey } from './BlobKey.js';
 
 const FORMAT_VERSION = 1;
 
@@ -74,7 +75,9 @@ export async function exportProjectBackup(layerManager, meta) {
     }
     return { $p: n };
   });
-  described.pictures = pictures.map(b => ({ type: b.type, size: b.size }));
+  // with each picture's key (known for every stored one): importing then
+  // needn't read them all to work it out
+  described.pictures = await Promise.all(pictures.map(async b => ({ type: b.type, size: b.size, key: await blobKey(b) })));
   const json = new TextEncoder().encode(JSON.stringify(described));
   const len = new Uint8Array(4);
   new DataView(len.buffer).setUint32(0, json.length, true);
@@ -96,6 +99,7 @@ async function importV2(file) {
   const pics = (data.pictures ?? []).map(p => {
     const b = file.slice(at, at + p.size, p.type);
     at += p.size;
+    if (p.key) rememberKey(b, p.key);
     return b;
   });
   if (at > file.size) throw new Error('Файл обрезан — картинок не хватает');
