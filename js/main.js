@@ -2800,13 +2800,14 @@ export async function startEditor(choice) {
     display.invalidate(); // no onion skin while playing
 
     playStats = { t0: performance.now(), last: performance.now(), ticks: 0 };
-    // a short warm-up (at most 0.7 s): the first tick waits till every
-    // layer's frame is ready to show, so none starts out late
+    // a short warm-up (at most 1.5 s, usually far less): the first tick
+    // waits till every layer's frames are ready to show, so none starts late
+    // (its current frame and the next one: the first ticks then don't wait)
     const shownNow = () => layerManager.layers.every(l => {
-      const f = l.kind !== 'object' && l.visible && !l.ended ? l.currentFrame : null;
-      return !f || f.isBlank || (previewSizeNow() ? f.previewReady : f.resident);
+      if (l.kind === 'object' || !l.visible || l.ended) return true;
+      return l.keepFrames(true).slice(0, 2).every(f => f.isBlank || (previewSizeNow() ? f.previewReady : f.resident));
     });
-    let warmUntil = performance.now() + 700;
+    let warmUntil = performance.now() + 1500;
     playTimer = setInterval(() => {
       if (warmUntil) {
         if (performance.now() < warmUntil && !shownNow()) return;

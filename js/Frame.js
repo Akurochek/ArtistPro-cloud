@@ -82,10 +82,13 @@ function makeLimiter(max) {
       next();
     });
   };
-  return (fn, urgent = false) => new Promise((resolve, reject) => {
-    const job = { fn, resolve, reject };
-    if (urgent) queue.unshift(job);
-    else queue.push(job);
+  // urgent: first in line; else priority (lower sooner — e.g. how many
+  // frames ahead it's needed), in order of asking among equals
+  return (fn, urgent = false, priority = 1e9) => new Promise((resolve, reject) => {
+    const job = { fn, resolve, reject, p: urgent ? -1 : priority };
+    let i = queue.length;
+    while (i > 0 && queue[i - 1].p > job.p) i--;
+    queue.splice(i, 0, job);
     next();
   });
 }
@@ -319,7 +322,7 @@ function smallCanvas(size) {
 }
 
 // the preview of an encoded tile picture, shared
-async function sharePreview(blob, size, urgent, base = null) {
+async function sharePreview(blob, size, urgent, base = null, priority = 1e9) {
   const key = `${await pictureKey(blob, base)}@${size}`;
   let entry = previewTiles.get(key);
   if (!entry) {
@@ -329,7 +332,7 @@ async function sharePreview(blob, size, urgent, base = null) {
         let canvas;
         if (blob.type === TILE_TYPE) {
           // decoded and shrunk keeping the lines on a background thread
-          const bitmap = await decodeLimit(async () => (await compute('decodeTile', { bytes: await blob.arrayBuffer(), base: base ? await base.arrayBuffer() : null, bitmap: true, keepDown: size })).bitmap, urgent);
+          const bitmap = await decodeLimit(async () => (await compute('decodeTile', { bytes: await blob.arrayBuffer(), base: base ? await base.arrayBuffer() : null, bitmap: true, keepDown: size })).bitmap, urgent, priority);
           canvas = smallCanvas(size);
           canvas.getContext('2d').drawImage(bitmap, 0, 0, size, size);
           bitmap.close?.();
@@ -810,7 +813,8 @@ export class Frame {
 
   // the tiles at preview size: from the encoded pictures (decoded small),
   // or — not encoded yet (just drawn on) — scaled down from its tiles
-  loadPreview(urgent = false) {
+  // priority: how soon it's needed (frames ahead) — the nearest go first
+  loadPreview(urgent = false, priority = 1e9) {
     const size = previewSize;
     if (!size || this.isBlank || this.previewReady) return Promise.resolve(this.previewReady);
     if (this._previewLoading?.size === size) return this._previewLoading.p;
@@ -836,7 +840,7 @@ export class Frame {
       } else {
         await Promise.all([...this.tiles.values()].map(async t => {
           if (t.blob && !t.dirty) {
-            const entry = await sharePreview(t.blob, size, urgent, t.base ?? null);
+            const entry = await sharePreview(t.blob, size, urgent, t.base ?? null, priority);
             tiles.push({ tx: t.tx, ty: t.ty, canvas: entry.canvas, entry });
           } else if (t.canvas) {
             const canvas = previewKeepingLines(t.canvas, size);
