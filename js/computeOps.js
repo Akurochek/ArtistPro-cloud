@@ -3,6 +3,7 @@
 // plain data and returns { result, transfer } (buffers handed over, not copied).
 
 import { encodeTile, decodeTile } from './TileCodec.js';
+import { keepLinesDown } from './LineScale.js';
 
 // (an op may return a promise — the tile codec's compression is async)
 export const OPS = {
@@ -30,8 +31,15 @@ export const OPS = {
   // and back: args { bytes (ArrayBuffer) } -> { data (RGBA ArrayBuffer), w, h }
   // bitmap: made into an ImageBitmap right there (in the background thread:
   // handed over ready to draw), at size { width, height } if given
-  async decodeTile({ bytes, base, bitmap, size, quality }, impl) {
+  // keepDown: a playback preview that size (square), shrunk here keeping
+  // the lines (LineScale.js) — handed over ready
+  async decodeTile({ bytes, base, bitmap, size, quality, keepDown }, impl) {
     const { data, w, h } = await decodeTile(new Uint8Array(bytes), impl, base ? new Uint8Array(base) : null);
+    if (keepDown && bitmap && typeof createImageBitmap === 'function') {
+      const small = keepLinesDown(data, w, h, keepDown, keepDown, 0.7);
+      const bm = await createImageBitmap(new ImageData(small, keepDown, keepDown));
+      return { result: { bitmap: bm, w: keepDown, h: keepDown }, transfer: [bm] };
+    }
     if (bitmap && typeof createImageBitmap === 'function') {
       const img = new ImageData(data, w, h);
       let bm = null;

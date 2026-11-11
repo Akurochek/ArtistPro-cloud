@@ -90,7 +90,7 @@ function makeLimiter(max) {
   });
 }
 
-const decodeLimit = makeLimiter(2);
+const decodeLimit = makeLimiter(4); // (the tile pictures are read on a few background threads side by side)
 
 // size: null (full) or { width, height }; quality of the shrinking: 'low'
 // (thumbnails) or 'high' (playback previews — Safari's 'low' is nearly
@@ -326,10 +326,19 @@ async function sharePreview(blob, size, urgent, base = null) {
     let p = decoding.get(key);
     if (!p) {
       p = (async () => {
-        const mid = Math.min(TILE, size * 2);
-        const bitmap = await decodeBlob(blob, { width: mid, height: mid }, urgent, 'high', base);
-        const canvas = previewKeepingLines(bitmap, size);
-        bitmap.close?.();
+        let canvas;
+        if (blob.type === TILE_TYPE) {
+          // decoded and shrunk keeping the lines on a background thread
+          const bitmap = await decodeLimit(async () => (await compute('decodeTile', { bytes: await blob.arrayBuffer(), base: base ? await base.arrayBuffer() : null, bitmap: true, keepDown: size })).bitmap, urgent);
+          canvas = smallCanvas(size);
+          canvas.getContext('2d').drawImage(bitmap, 0, 0, size, size);
+          bitmap.close?.();
+        } else {
+          const mid = Math.min(TILE, size * 2);
+          const bitmap = await decodeBlob(blob, { width: mid, height: mid }, urgent, 'high', base);
+          canvas = previewKeepingLines(bitmap, size);
+          bitmap.close?.();
+        }
         const e = { key, canvas, users: 0 };
         previewTiles.set(key, e);
         return e;

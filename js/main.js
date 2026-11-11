@@ -2800,7 +2800,19 @@ export async function startEditor(choice) {
     display.invalidate(); // no onion skin while playing
 
     playStats = { t0: performance.now(), last: performance.now(), ticks: 0 };
+    // a short warm-up (at most 0.7 s): the first tick waits till every
+    // layer's frame is ready to show, so none starts out late
+    const shownNow = () => layerManager.layers.every(l => {
+      const f = l.kind !== 'object' && l.visible && !l.ended ? l.currentFrame : null;
+      return !f || f.isBlank || (previewSizeNow() ? f.previewReady : f.resident);
+    });
+    let warmUntil = performance.now() + 700;
     playTimer = setInterval(() => {
+      if (warmUntil) {
+        if (performance.now() < warmUntil && !shownNow()) return;
+        warmUntil = 0;
+        playStats.last = performance.now();
+      }
       const tt = performance.now();
       // how late the tick came (should be every 83 ms)
       perfAdd('play-gap', tt - playStats.last);
