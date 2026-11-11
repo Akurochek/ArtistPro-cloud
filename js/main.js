@@ -2789,7 +2789,8 @@ export async function startEditor(choice) {
     // frames ahead then fit in a few times less memory
     setPreviewSize(previewSizeFor());
     layerManager.playing = true;
-    for (const l of layerManager.layers) if (l.kind !== 'object') l.syncToTime(layerManager.playhead);
+    // (and the frames ahead asked for at once — the warm-up waits for them)
+    layerManager.setPlayhead(layerManager.playhead);
     // once the previews are showing, the full frames go (they come back on stop)
     if (previewSizeNow()) {
       setTimeout(() => {
