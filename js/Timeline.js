@@ -83,6 +83,7 @@ export class Timeline {
       syncing = false;
     };
     this.scrollEl.addEventListener('scroll', sync(this.scrollEl, this.labelListEl), { passive: true });
+    this.scrollEl.addEventListener('scroll', () => this._onScroll(), { passive: true });
     this.labelListEl.addEventListener('scroll', sync(this.labelListEl, this.scrollEl), { passive: true });
 
     this.zoomIndex = DEFAULT_ZOOM_INDEX;
@@ -186,6 +187,8 @@ export class Timeline {
       layer._tlRow = null;
       layer._tlKeys = [];
     }
+    this._vRow = null;
+    this._vLayer = null;
     for (const layer of activeLayer ? [activeLayer] : []) {
       layer._tlCells = [];
 
@@ -221,22 +224,15 @@ export class Timeline {
         continue;
       }
 
-      // nothing before the layer's start
-      if (layer.start > 0) {
-        const lead = document.createElement('div');
-        lead.className = 'tl-lead';
-        lead.style.width = `${layer.start * this.pxPerTick}px`;
-        row.appendChild(lead);
-      }
       // frames a movement made (or starts on) — it can be changed again
       layer._tlMotionBases = new Set(layer.frames.map(f => f.motion?.base).filter(Boolean));
-      for (let i = 0; i < layer.frameCount; i++) {
-        const cell = this._makeCell(layer, i);
-        row.appendChild(cell);
-        layer._tlCells[i] = cell;
-      }
-
       this.innerEl.appendChild(row);
+      // only the frames round what's on screen get cells (see _fillCells)
+      this._vRow = row;
+      this._vLayer = layer;
+      this._vStarts = null;
+      this._vRange = null;
+      this._fillCells(true);
     }
 
     this.innerEl.style.setProperty('--tick', `${this.pxPerTick}px`);
@@ -244,6 +240,112 @@ export class Timeline {
     this.updatePlayhead();
     this._updateScrollbar();
     this.revealActive();
+  }
+
+  // A long animation has thousands of frames; only those round the part of
+  // the strip on screen get cells (a few screens' worth either side), the
+  // rest is one empty stretch before them. Scrolling near the edge of what's
+  // there builds the cells for the new part (_onScroll). force: rebuild now.
+  _fillCells(force) {
+    const layer = this._vLayer;
+    const row = this._vRow;
+    if (!layer || !row) return;
+    const n = layer.frameCount;
+    if (!this._vStarts) {
+      const starts = new Float64Array(n + 1);
+      let t = layer.start || 0;
+      for (let i = 0; i < n; i++) {
+        starts[i] = t;
+        t += layer.frameDurationAt(i);
+      }
+      starts[n] = t;
+      this._vStarts = starts;
+    }
+    const starts = this._vStarts;
+    const px = this.pxPerTick;
+    const el = this.scrollEl;
+    const view = el.clientWidth || 400;
+    const left = el.clientWidth
+      ? (el.scrollLeft - this.innerEl.offsetLeft) / px
+      : this.layerManager.playhead - view / px / 2;
+    const right = left + view / px;
+    const screen = view / px;
+    // (a frame by index from a tick: the last whose start is at or before it)
+    const at = tick => {
+      let lo = 0, hi = n - 1;
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1;
+        if (starts[mid] <= tick) lo = mid;
+        else hi = mid - 1;
+      }
+      return lo;
+    };
+    const r = this._vRange;
+    if (!force && r) {
+      // still a screen's worth of cells beyond what's seen on both sides
+      const okLeft = r.i0 === 0 || starts[r.i0] <= left - screen;
+      const okRight = r.i1 === n - 1 || starts[r.i1 + 1] >= right + screen;
+      if (okLeft && okRight) return;
+    }
+    const i0 = n ? at(Math.max(0, left - 3 * screen)) : 0;
+    const i1 = n ? at(right + 3 * screen) : -1;
+    if (!force && r && r.i0 === i0 && r.i1 === i1) return;
+    this._vRange = { i0, i1 };
+    // the cells there now go (their thumbnails no longer wanted)
+    for (const c of layer._tlCells || []) if (c?._strip) this._thumbObserver?.unobserve(c._strip);
+    row.querySelectorAll('.tl-frame-cell, .tl-lead').forEach(c => c.remove());
+    layer._tlCells = [];
+    const lead = starts[n ? i0 : 0] * px;
+    if (lead > 0) {
+      const d = document.createElement('div');
+      d.className = 'tl-lead';
+      d.style.width = `${lead}px`;
+      row.appendChild(d);
+    }
+    const frag = document.createDocumentFragment();
+    for (let i = i0; i <= i1; i++) {
+      const cell = this._makeCell(layer, i);
+      frag.appendChild(cell);
+      layer._tlCells[i] = cell;
+    }
+    row.appendChild(frag);
+  }
+
+  // the ruler's numbered marks: only round what's on screen (a long
+  // animation has tens of thousands of ticks)
+  _fillMarks() {
+    const total = this._rulerTotal ?? 0;
+    const px = this.pxPerTick;
+    const step = px >= 30 ? 1 : px >= 15 ? 5 : 10;
+    const el = this.scrollEl;
+    const view = el.clientWidth || 400;
+    const left = el.clientWidth ? (el.scrollLeft - this.innerEl.offsetLeft) / px : this.layerManager.playhead - view / px / 2;
+    const screen = view / px;
+    const r = this._marksRange;
+    if (r && r.t0 <= Math.max(0, left - screen) && r.t1 >= Math.min(total, left + 2 * screen)) return;
+    const t0 = Math.max(0, Math.floor((left - 3 * screen) / step) * step);
+    const t1 = Math.min(total, Math.ceil(left + 4 * screen));
+    this._marksRange = { t0, t1 };
+    this.rulerEl.querySelectorAll('.tick-mark').forEach(m => m.remove());
+    const frag = document.createDocumentFragment();
+    for (let t = t0; t <= t1; t += step) {
+      const mark = document.createElement('div');
+      mark.className = 'tick-mark';
+      mark.style.left = `${t * px}px`;
+      mark.textContent = String(t);
+      frag.appendChild(mark);
+    }
+    this.rulerEl.insertBefore(frag, this.rulerEl.firstChild);
+  }
+
+  _onScroll() {
+    if (this._vScrollRaf) return;
+    this._vScrollRaf = requestAnimationFrame(() => {
+      this._vScrollRaf = 0;
+      // (not while a frame is dragged: its cell must stay)
+      if (!this._cellDragging) this._fillCells(false);
+      this._fillMarks();
+    });
   }
 
   // the selected layer's track scrolled into view, if it's out of it (one
@@ -274,14 +376,9 @@ export class Timeline {
     const total = this.layerManager.timelineLength + SLACK_TICKS;
     const px = this.pxPerTick;
     this.rulerEl.style.width = `${total * px}px`;
-    const step = px >= 30 ? 1 : px >= 15 ? 5 : 10;
-    for (let t = 0; t <= total; t += step) {
-      const mark = document.createElement('div');
-      mark.className = 'tick-mark';
-      mark.style.left = `${t * px}px`;
-      mark.textContent = String(t);
-      this.rulerEl.appendChild(mark);
-    }
+    this._rulerTotal = total;
+    this._marksRange = null;
+    this._fillMarks();
     this.rulerEl.appendChild(this.endKnob);
     this.rulerEl.appendChild(this.startKnob);
     this._placeEnd(this.layerManager.totalDuration);
