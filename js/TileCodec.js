@@ -102,6 +102,8 @@ async function planesOf(bytes, impl) {
 // rgba: w × h RGBA -> { bytes, delta } — with base (a full tile's bytes,
 // same size): the difference from it when that's clearly smaller
 export async function encodeTile(rgba, w, h, impl = {}, base = null) {
+  // (all in Rust where it's loaded — quicker, and no stream set-up per tile)
+  if (impl.tileEncode) return impl.tileEncode(rgba, w, h, base && (is(base, MAGIC) ? base : null));
   const n = w * h;
   const planes = impl.packPlanes ? impl.packPlanes(rgba, n) : packPlanes(rgba, n);
   const full = withHeader(MAGIC, w, h, await through(new CompressionStream('deflate-raw'), planes));
@@ -120,6 +122,7 @@ export async function encodeTile(rgba, w, h, impl = {}, base = null) {
 
 // the file's bytes (and, for a difference, its base's) -> { data (RGBA), w, h }
 export async function decodeTile(bytes, impl = {}, base = null) {
+  if (impl.tileDecode) return impl.tileDecode(bytes, base);
   const delta = is(bytes, DELTA);
   if (!delta && !is(bytes, MAGIC)) throw new Error('не тот формат картинки');
   const w = bytes[4] | (bytes[5] << 8);

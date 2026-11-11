@@ -309,3 +309,127 @@ pub unsafe extern "C" fn unpack_planes(src_ptr: *const u8, n: usize, out_ptr: *m
         }
     }
 }
+
+// ---- the whole tile picture format in one go (js/TileCodec.js) ----
+// "ATL1" w h + deflate(planes), or "ATD1" w h + deflate(planes - base's).
+// Same bytes as the JavaScript version makes and reads.
+
+extern crate alloc;
+use alloc::vec::Vec;
+
+const MAGIC_FULL: [u8; 4] = *b"ATL1";
+const MAGIC_DELTA: [u8; 4] = *b"ATD1";
+
+// the result of tile_encode, read by JavaScript via result_ptr / result_len
+static mut RESULT: Vec<u8> = Vec::new();
+
+#[no_mangle]
+pub extern "C" fn result_ptr() -> *const u8 {
+    unsafe { (*core::ptr::addr_of!(RESULT)).as_ptr() }
+}
+
+#[no_mangle]
+pub extern "C" fn result_len() -> usize {
+    unsafe { (*core::ptr::addr_of!(RESULT)).len() }
+}
+
+fn header(magic: [u8; 4], w: usize, h: usize, body: &[u8]) -> Vec<u8> {
+    let mut v = Vec::with_capacity(8 + body.len());
+    v.extend_from_slice(&magic);
+    v.push((w & 255) as u8);
+    v.push((w >> 8) as u8);
+    v.push((h & 255) as u8);
+    v.push((h >> 8) as u8);
+    v.extend_from_slice(body);
+    v
+}
+
+fn planes_of(src: &[u8], n: usize) -> Vec<u8> {
+    let mut out = alloc::vec![0u8; n * 4];
+    unsafe { pack_planes(src.as_ptr(), n, out.as_mut_ptr()) };
+    out
+}
+
+// a full tile's bytes -> its planes (None: not a full tile of n pixels)
+fn inflate_full(bytes: &[u8], n: usize) -> Option<Vec<u8>> {
+    if bytes.len() < 8 || bytes[..4] != MAGIC_FULL {
+        return None;
+    }
+    let p = miniz_oxide::inflate::decompress_to_vec_with_limit(&bytes[8..], n * 4).ok()?;
+    if p.len() == n * 4 { Some(p) } else { None }
+}
+
+const LEVEL: u8 = 4;
+
+// rgba (w × h); base: a full tile's bytes or none (len 0). Returns 0: full
+// tile in RESULT, 1: a difference from base in RESULT, 2: the same as base
+#[no_mangle]
+pub unsafe extern "C" fn tile_encode(rgba: *const u8, w: usize, h: usize, base: *const u8, base_len: usize) -> u32 {
+    let n = w * h;
+    let src = core::slice::from_raw_parts(rgba, n * 4);
+    let planes = planes_of(src, n);
+    let full = header(MAGIC_FULL, w, h, &miniz_oxide::deflate::compress_to_vec(&planes, LEVEL));
+    let res = &mut *core::ptr::addr_of_mut!(RESULT);
+    if base_len >= 8 {
+        let b = core::slice::from_raw_parts(base, base_len);
+        let bw = b[4] as usize | ((b[5] as usize) << 8);
+        let bh = b[6] as usize | ((b[7] as usize) << 8);
+        if bw == w && bh == h {
+            if let Some(bp) = inflate_full(b, n) {
+                let mut d = alloc::vec![0u8; n * 4];
+                let mut any = 0u8;
+                for i in 0..d.len() {
+                    let v = planes[i].wrapping_sub(bp[i]);
+                    d[i] = v;
+                    any |= v;
+                }
+                if any == 0 {
+                    *res = Vec::new();
+                    return 2;
+                }
+                let delta = header(MAGIC_DELTA, w, h, &miniz_oxide::deflate::compress_to_vec(&d, LEVEL));
+                if (delta.len() as f64) < full.len() as f64 * 0.7 {
+                    *res = delta;
+                    return 1;
+                }
+            }
+        }
+    }
+    *res = full;
+    0
+}
+
+// bytes (a tile, full or a difference) [+ its base] -> RGBA into out
+// (w × h from the bytes). Returns 0, or < 0 when it can't be read
+#[no_mangle]
+pub unsafe extern "C" fn tile_decode(bytes: *const u8, len: usize, base: *const u8, base_len: usize, out: *mut u8) -> i32 {
+    if len < 8 {
+        return -1;
+    }
+    let b = core::slice::from_raw_parts(bytes, len);
+    let w = b[4] as usize | ((b[5] as usize) << 8);
+    let h = b[6] as usize | ((b[7] as usize) << 8);
+    let n = w * h;
+    let delta = b[..4] == MAGIC_DELTA;
+    if !delta && b[..4] != MAGIC_FULL {
+        return -2;
+    }
+    let mut planes = match miniz_oxide::inflate::decompress_to_vec_with_limit(&b[8..], n * 4) {
+        Ok(p) if p.len() == n * 4 => p,
+        _ => return -3,
+    };
+    if delta {
+        if base_len < 8 {
+            return -4;
+        }
+        let bp = match inflate_full(core::slice::from_raw_parts(base, base_len), n) {
+            Some(p) => p,
+            None => return -5,
+        };
+        for i in 0..planes.len() {
+            planes[i] = planes[i].wrapping_add(bp[i]);
+        }
+    }
+    unpack_planes(planes.as_ptr(), n, out);
+    0
+}

@@ -95,5 +95,34 @@ function wrap(x) {
     return out;
   }
 
-  return { hashBytes, floodFillPixels, warpPixels, packPlanes, unpackPlanes };
+  // js/TileCodec.js encodeTile / decodeTile, all of it here
+  function tileEncode(rgba, w, h, base) {
+    const ps = put(rgba);
+    const pb = base ? put(base) : 0;
+    const flag = x.tile_encode(ps, w, h, pb, base ? base.length : 0);
+    x.dealloc(ps, rgba.length);
+    if (pb) x.dealloc(pb, base.length);
+    if (flag === 2) return { bytes: null, delta: false, same: true };
+    const n = x.result_len();
+    const bytes = u8().slice(x.result_ptr(), x.result_ptr() + n);
+    return { bytes, delta: flag === 1, same: false };
+  }
+
+  function tileDecode(bytes, base) {
+    const w = bytes[4] | (bytes[5] << 8);
+    const h = bytes[6] | (bytes[7] << 8);
+    const size = w * h * 4;
+    const pi = put(bytes);
+    const pb = base ? put(base) : 0;
+    const po = x.alloc(size);
+    const r = x.tile_decode(pi, bytes.length, pb, base ? base.length : 0, po);
+    const data = r === 0 ? new Uint8ClampedArray(u8().slice(po, po + size).buffer) : null;
+    x.dealloc(pi, bytes.length);
+    if (pb) x.dealloc(pb, base.length);
+    x.dealloc(po, size);
+    if (!data) throw new Error(r === -4 || r === -5 ? 'нет основы для кадра' : 'картинка повреждена');
+    return { data, w, h };
+  }
+
+  return { hashBytes, floodFillPixels, warpPixels, packPlanes, unpackPlanes, tileEncode, tileDecode };
 }

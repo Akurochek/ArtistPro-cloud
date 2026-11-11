@@ -8,8 +8,12 @@ publish = false
 # WebAssembly: picture hashes, the fill, a transform's ✓. Build:
 #   cargo build --release --target wasm32-unknown-unknown
 #   cp target/wasm32-unknown-unknown/release/artist_core.wasm ../js/wasm/
-# No dependencies, no bindgen: plain exported functions over the module's
-# memory (js/wasmCore.js does the copying in and out).
+# One dependency (miniz_oxide: DEFLATE for the tile pictures, pure Rust),
+# no bindgen: plain exported functions over the module's memory
+# (js/wasmCore.js does the copying in and out).
+
+[dependencies]
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
 
 [lib]
 crate-type = ["cdylib"]
