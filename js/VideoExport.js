@@ -1,5 +1,5 @@
 import { muxMp4, StreamingMp4Writer } from './Mp4Muxer.js';
-import { readFrameImage, drawFrameImage } from './Frame.js';
+import { readFrameImage, drawFrameImage, decodeImage, TILE } from './Frame.js';
 
 const OPFS_TEMP_PREFIX = 'artist-export-tmp-';
 
@@ -68,7 +68,7 @@ function alignTo16(n) {
 // is only encoded); `sources` keeps each layer's last decoded frame so a
 // frame held for several ticks is decoded once, not once per tick.
 // transparent: no background — only what's drawn (a PNG keeps the alpha)
-async function compositeAt(layerManager, tick, ctx, width, height, sources = new Map(), { transparent = false } = {}) {
+export async function compositeAt(layerManager, tick, ctx, width, height, sources = new Map(), { transparent = false } = {}) {
   ctx.clearRect(0, 0, width, height);
   if (!transparent) layerManager.drawBackgroundOnto(ctx, width, height);
   for (const layer of layerManager.layers) {
@@ -101,6 +101,96 @@ async function compositeAt(layerManager, tick, ctx, width, height, sources = new
     drawFrameImage(ctx, entry.src, width, height);
   }
   ctx.globalAlpha = 1;
+}
+
+// A frame's pieces for the video: each tile decoded on its own (on the
+// background threads, side by side) and drawn straight into the video
+// frame — no whole-layer picture in between. A frame that's an old single
+// image, or a video layer's: the whole picture as before.
+async function frameSource(frame) {
+  if (frame.legacy || frame.owner?.encoding === 'jpeg') return { image: await readFrameImage(frame) };
+  const tiles = await Promise.all([...frame.tiles.values()].map(async t => {
+    // (drawn on and not encoded yet, or already decoded: the canvas there)
+    if (t.canvas && (t.dirty || !t.blob)) {
+      const c = document.createElement('canvas');
+      c.width = t.canvas.width;
+      c.height = t.canvas.height;
+      c.getContext('2d').drawImage(t.canvas, 0, 0);
+      return { tx: t.tx, ty: t.ty, bitmap: c };
+    }
+    if (!t.blob) return null;
+    return { tx: t.tx, ty: t.ty, bitmap: await decodeImage(t.blob, t.base ?? null) };
+  }));
+  return { tiles: tiles.filter(Boolean) };
+}
+
+function releaseSource(src) {
+  if (!src) return;
+  src.image?.release();
+  for (const t of src.tiles ?? []) {
+    if (t.bitmap.close) t.bitmap.close();
+    else t.bitmap.width = t.bitmap.height = 0;
+  }
+}
+
+// the video: each tick the layers' frames there, drawn from their tiles.
+// state: { shown: frames last drawn, sources: frame -> promise of its
+// source, kept for the frames now shown and the next one of each layer
+// (decoded ahead). Returns false when nothing changed since the last tick
+// (the picture is left as it is)
+export async function videoFrameAt(layerManager, tick, ctx, width, height, state) {
+  const now = [];
+  const ahead = [];
+  for (const layer of layerManager.layers) {
+    if (!layer.visible || layer.kind === 'object') {
+      now.push(layer.kind === 'object' && layer.visible ? layer : null);
+      continue;
+    }
+    const idx = layer.frameIndexAtTime(tick);
+    now.push(layer.frames[idx] ?? null);
+    if (idx >= 0 && layer.frames[idx + 1]) ahead.push(layer.frames[idx + 1]);
+  }
+  // an object layer moves every tick: always redrawn
+  const same = state.shown && !now.some(f => f && f.kind === 'object')
+    && now.length === state.shown.length && now.every((f, i) => f === state.shown[i]);
+  const want = new Set([...now.filter(f => f && f.kind !== 'object'), ...ahead]);
+  for (const f of want) if (!state.sources.has(f)) state.sources.set(f, frameSource(f));
+  for (const [f, p] of state.sources) {
+    if (want.has(f)) continue;
+    state.sources.delete(f);
+    p.then(releaseSource).catch(() => {});
+  }
+  if (same) return false;
+  state.shown = now;
+  ctx.clearRect(0, 0, width, height);
+  layerManager.drawBackgroundOnto(ctx, width, height);
+  for (let i = 0; i < layerManager.layers.length; i++) {
+    const layer = layerManager.layers[i];
+    const f = now[i];
+    if (!f) continue;
+    if (layer.kind === 'object') {
+      if (!layer.inSpan(tick)) continue;
+      await layer.ready();
+      ctx.save();
+      ctx.globalAlpha = layer.opacity;
+      ctx.scale(width / layer.docWidth, height / layer.docHeight);
+      layer.drawAt(ctx, tick);
+      ctx.restore();
+      continue;
+    }
+    const src = await state.sources.get(f);
+    ctx.save();
+    ctx.globalAlpha = layer.opacity;
+    if (src.image) {
+      drawFrameImage(ctx, src.image, width, height);
+    } else {
+      // only the camera: tiles past it fall off the edges
+      ctx.scale(width / layer.pixelWidth, height / layer.pixelHeight);
+      for (const t of src.tiles) ctx.drawImage(t.bitmap, t.tx * TILE, t.ty * TILE);
+    }
+    ctx.restore();
+  }
+  return true;
 }
 
 function releaseSources(sources) {
@@ -204,13 +294,13 @@ export async function exportAnimationMp4(layerManager, { onProgress } = {}) {
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext('2d');
-  const sources = new Map();
+  const state = { shown: null, sources: new Map() };
 
   try {
     for (let t = 0; t < totalTicks; t++) {
       if (encodeError) throw encodeError;
 
-      await compositeAt(layerManager, firstTick + t, ctx, width, height, sources);
+      await videoFrameAt(layerManager, firstTick + t, ctx, width, height, state);
 
       if (encoder.encodeQueueSize > 4) {
         await new Promise(resolve => encoder.addEventListener('dequeue', resolve, { once: true }));
@@ -263,7 +353,8 @@ export async function exportAnimationMp4(layerManager, { onProgress } = {}) {
     if (streamWriter) await streamWriter.abort();
     throw e;
   } finally {
-    releaseSources(sources);
+    for (const p of state.sources.values()) p.then(releaseSource).catch(() => {});
+    state.sources.clear();
   }
 }
 
