@@ -3923,6 +3923,24 @@ export async function startEditor(choice) {
       return;
     }
 
+    // the whole animation, see-through: one animated PNG, or PNG frames in a ZIP
+    if (choice === 'apng' || choice === 'zip') {
+      const { exportAnimationApng, exportFramesZip } = await import('./AnimExport.js');
+      showExportProgress('Сохранение… 0%');
+      try {
+        const te = performance.now();
+        const run = choice === 'apng' ? exportAnimationApng : exportFramesZip;
+        const blob = await run(layerManager, { onProgress: (current, total) => updateExportProgress(current, total, 'Сохранение…') });
+        perf('export-' + choice, te, { ticks: layerManager.totalDuration, mb: +(blob.size / 1048576).toFixed(1) });
+        hideExportDialog();
+        await shareOrDownload(blob, choice === 'apng' ? `artist-animation-${Date.now()}.png` : `artist-frames-12fps-${Date.now()}.zip`);
+      } catch (e) {
+        hideExportDialog();
+        alert('Не удалось сохранить анимацию: ' + e.message);
+      }
+      return;
+    }
+
     if (choice === 'backup') {
       showExportProgress('Подготовка бэкапа…');
       try {

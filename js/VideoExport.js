@@ -163,7 +163,8 @@ export async function videoFrameAt(layerManager, tick, ctx, width, height, state
   if (same) return false;
   state.shown = now;
   ctx.clearRect(0, 0, width, height);
-  layerManager.drawBackgroundOnto(ctx, width, height);
+  // (state.transparent: no background — only what's drawn)
+  if (!state.transparent) layerManager.drawBackgroundOnto(ctx, width, height);
   for (let i = 0; i < layerManager.layers.length; i++) {
     const layer = layerManager.layers[i];
     const f = now[i];

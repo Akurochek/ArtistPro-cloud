@@ -6,6 +6,8 @@ export function openExportDialog() {
   const pngClearBtn = document.getElementById('exportPngClearBtn');
   const mp4Btn = document.getElementById('exportMp4Btn');
   const backupBtn = document.getElementById('exportBackupBtn');
+  const apngBtn = document.getElementById('exportApngBtn');
+  const zipBtn = document.getElementById('exportZipBtn');
   const cancelBtn = document.getElementById('exportCancelBtn');
 
   choiceView.style.display = '';
@@ -18,6 +20,8 @@ export function openExportDialog() {
       pngClearBtn.removeEventListener('click', onPngClear);
       mp4Btn.removeEventListener('click', onMp4);
       backupBtn.removeEventListener('click', onBackup);
+      apngBtn.removeEventListener('click', onApng);
+      zipBtn.removeEventListener('click', onZip);
       cancelBtn.removeEventListener('click', onCancel);
       resolve(result);
     }
@@ -25,11 +29,15 @@ export function openExportDialog() {
     function onPngClear() { finish('png-transparent'); }
     function onMp4() { finish('mp4'); }
     function onBackup() { finish('backup'); }
+    function onApng() { finish('apng'); }
+    function onZip() { finish('zip'); }
     function onCancel() { overlay.classList.remove('open'); finish(null); }
     pngBtn.addEventListener('click', onPng);
     pngClearBtn.addEventListener('click', onPngClear);
     mp4Btn.addEventListener('click', onMp4);
     backupBtn.addEventListener('click', onBackup);
+    apngBtn.addEventListener('click', onApng);
+    zipBtn.addEventListener('click', onZip);
     cancelBtn.addEventListener('click', onCancel);
   });
 }
