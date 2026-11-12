@@ -46,6 +46,106 @@ function dabsRect(dabs, r) {
   return { x, y, w: Math.ceil(x1) + m - x, h: Math.ceil(y1) + m - y };
 }
 
+// Push bends as-rigid-as-possible (moving least squares, Schaefer et al.
+// 2006): what's under the finger goes with it, points round the circle's
+// edge stay, and every bit in between is moved AND turned as a whole — a
+// line bent by it keeps its thickness. (Shifting everything the same way,
+// less towards the edge, slanted the line's sides and thinned them.)
+// Worked out on a coarse grid, the pixels in between interpolated.
+const RING = 12; // fixed points round the edge
+const RING_AT = 0.92; // × radius
+const CORE = 8; // points round the middle going with the finger (and the middle itself)
+const CORE_AT = 0.4; // × radius
+const SOFT = 0.3; // × radius
+
+// where v comes from: control points ps (now) -> qs (before), rigidly
+function mlsRigid(vx, vy, ps, qs, soft) {
+  const n = ps.length / 2;
+  let sw = 0;
+  let pcx = 0;
+  let pcy = 0;
+  let qcx = 0;
+  let qcy = 0;
+  const w = MLS_W;
+  for (let i = 0; i < n; i++) {
+    const dx = ps[2 * i] - vx;
+    const dy = ps[2 * i + 1] - vy;
+    // (soft: no point pulls sharply right next to it — no kinks)
+    const wi = 1 / (dx * dx + dy * dy + soft);
+    w[i] = wi;
+    sw += wi;
+    pcx += wi * ps[2 * i];
+    pcy += wi * ps[2 * i + 1];
+    qcx += wi * qs[2 * i];
+    qcy += wi * qs[2 * i + 1];
+  }
+  pcx /= sw;
+  pcy /= sw;
+  qcx /= sw;
+  qcy /= sw;
+  const c = vx - pcx;
+  const d = vy - pcy;
+  let fx = 0;
+  let fy = 0;
+  for (let i = 0; i < n; i++) {
+    const a = ps[2 * i] - pcx;
+    const b = ps[2 * i + 1] - pcy;
+    const qx = qs[2 * i] - qcx;
+    const qy = qs[2 * i + 1] - qcy;
+    const al = a * c + b * d;
+    const be = a * d - b * c;
+    fx += w[i] * (qx * al - qy * be);
+    fy += w[i] * (qx * be + qy * al);
+  }
+  const len = Math.hypot(fx, fy);
+  const vl = Math.hypot(c, d);
+  if (len < 1e-9) return [qcx, qcy];
+  return [qcx + (fx / len) * vl, qcy + (fy / len) * vl];
+}
+const MLS_W = new Float64Array(RING + CORE + 1);
+
+// a push dab's backward map (where each pixel's colour comes from, as an
+// offset) on a grid of `g` px over the dab's box: { gx0, gy0, g, cols, rows, dx, dy }
+function pushGrid(cx, cy, mx, my, r, xa, ya, xb, yb) {
+  const n = RING + CORE + 1;
+  const ps = new Float64Array(n * 2);
+  const qs = new Float64Array(n * 2);
+  // the middle and a small disc round it: here now, came from `m` back
+  for (let k = 0; k <= CORE; k++) {
+    const a = (k / CORE) * Math.PI * 2;
+    const rr = k === CORE ? 0 : r * CORE_AT;
+    ps[2 * k] = cx + Math.cos(a) * rr;
+    ps[2 * k + 1] = cy + Math.sin(a) * rr;
+    qs[2 * k] = ps[2 * k] - mx;
+    qs[2 * k + 1] = ps[2 * k + 1] - my;
+  }
+  // round the edge: staying
+  for (let k = 0; k < RING; k++) {
+    const a = ((k + 0.5) / RING) * Math.PI * 2;
+    const i = 2 * (CORE + 1 + k);
+    ps[i] = qs[i] = cx + Math.cos(a) * r * RING_AT;
+    ps[i + 1] = qs[i + 1] = cy + Math.sin(a) * r * RING_AT;
+  }
+  const g = Math.max(2, Math.min(8, Math.round(r / 12)));
+  const soft = (r * SOFT) ** 2;
+  const gx0 = xa;
+  const gy0 = ya;
+  const cols = Math.ceil((xb - xa) / g) + 2;
+  const rows = Math.ceil((yb - ya) / g) + 2;
+  const dx = new Float32Array(cols * rows);
+  const dy = new Float32Array(cols * rows);
+  for (let j = 0; j < rows; j++) {
+    for (let i = 0; i < cols; i++) {
+      const vx = gx0 + i * g;
+      const vy = gy0 + j * g;
+      const [sx, sy] = mlsRigid(vx, vy, ps, qs, soft);
+      dx[j * cols + i] = sx - vx;
+      dy[j * cols + i] = sy - vy;
+    }
+  }
+  return { gx0, gy0, g, cols, dx, dy };
+}
+
 // 1 in the middle (flat there: a round bend, not a corner), 0 at the edge
 function falloff(q) {
   const t = 1 - Math.sqrt(q);
@@ -162,8 +262,7 @@ export class LiquifyTouch {
       const xb = Math.min(W - 1, Math.ceil(cx + r));
       const ya = Math.max(0, Math.floor(cy - r));
       const yb = Math.min(H - 1, Math.ceil(cy + r));
-      const pdx = push ? d0.dx * pull : 0;
-      const pdy = push ? d0.dy * pull : 0;
+      const grid = push ? pushGrid(cx, cy, d0.dx * pull, d0.dy * pull, r, xa, ya, xb, yb) : null;
       for (let y = ya; y <= yb; y++) {
         const vy = y - cy;
         for (let x = xa; x <= xb; x++) {
@@ -175,8 +274,22 @@ export class LiquifyTouch {
           let sx;
           let sy;
           if (push) {
-            sx = x - pdx * f;
-            sy = y - pdy * f;
+            // the grid's map here; fading out over the last bit before the
+            // edge (so nothing jumps at the circle's border)
+            const gu = (x - grid.gx0) / grid.g;
+            const gv = (y - grid.gy0) / grid.g;
+            const i0 = Math.floor(gu);
+            const j0 = Math.floor(gv);
+            const fu = gu - i0;
+            const fv = gv - j0;
+            const k = j0 * grid.cols + i0;
+            const c = grid.cols;
+            const mdx = (grid.dx[k] * (1 - fu) + grid.dx[k + 1] * fu) * (1 - fv) + (grid.dx[k + c] * (1 - fu) + grid.dx[k + c + 1] * fu) * fv;
+            const mdy = (grid.dy[k] * (1 - fu) + grid.dy[k + 1] * fu) * (1 - fv) + (grid.dy[k + c] * (1 - fu) + grid.dy[k + c + 1] * fu) * fv;
+            const t = q > 0.7 ? Math.max(0, (1 - q) / 0.3) : 1;
+            const fade = t * t * (3 - 2 * t);
+            sx = x + mdx * fade;
+            sy = y + mdy * fade;
           } else if (turn) {
             const a = -turn * f;
             const c = Math.cos(a);
