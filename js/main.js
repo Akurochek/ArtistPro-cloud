@@ -22,7 +22,7 @@ import { openExportDialog, showExportProgress, updateExportProgress, hideExportD
 import { openBackgroundDialog } from './BackgroundDialog.js';
 import { placeVideo, coversDocument, drawPlaced, placedBounds } from './VideoPlacement.js';
 import { EASINGS, EASING_FNS } from './Easing.js';
-import { applyLiquify, dabsRect, dabSpacing } from './Liquify.js';
+import { LiquifyTouch, dabSpacing } from './Liquify.js';
 
 // fill borders ("границы"): thin lines the bucket stops at, never exported
 const GUIDE_COLOR = '#00b4ff';
@@ -1673,7 +1673,16 @@ export async function startEditor(choice) {
     // frame still decoding (just switched to it) — ignore this touch
     if (!history.begin(layer, layer.currentFrameIndex)) return;
     mode = 'liquify';
-    liq = { id: e.pointerId, layer, frame: layer.currentFrame, at: liqPoint(e, layer), pending: [], raf: 0, made, t0: performance.now(), dabs: 0, ms: 0, moved: false, carry: 0 };
+    const frame = layer.currentFrame;
+    // the picture as the touch found it, tile by tile, read when first needed
+    const touch = new LiquifyTouch((tx, ty) => {
+      if (!frame.tileAt(tx, ty)) return null;
+      const c = frame.readRegion({ x: tx * TILE, y: ty * TILE, w: TILE, h: TILE });
+      const px = c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, TILE, TILE).data;
+      c.width = 0;
+      return px;
+    });
+    liq = { id: e.pointerId, layer, frame, touch, at: liqPoint(e, layer), pending: [], raf: 0, made, t0: performance.now(), dabs: 0, ms: 0, moved: false };
     trackDrawRing(e);
     liq.raf = requestAnimationFrame(liquifyTick);
   }
@@ -1713,18 +1722,18 @@ export async function startEditor(choice) {
     liq.pending = [];
     if (!dabs.length) return;
     const t = performance.now();
-    const rect = dabsRect(dabs, r);
-    const src = liq.frame.readRegion(rect);
-    const ctx = src.getContext('2d', { willReadFrequently: true });
-    const img = ctx.getImageData(0, 0, rect.w, rect.h);
-    const local = dabs.map(d => ({ x: d.x - rect.x, y: d.y - rect.y, dx: d.dx, dy: d.dy }));
-    if (applyLiquify(img.data, rect.w, rect.h, local, liqMode, r, LIQ_STRENGTHS[liqStrength].v)) {
+    const res = liq.touch.step(dabs, liqMode, r, LIQ_STRENGTHS[liqStrength].v);
+    if (res) {
+      const { rect, data } = res;
       history.touch(rect);
-      ctx.putImageData(img, 0, 0);
-      liq.frame.writeRegion(rect, src);
+      const c = document.createElement('canvas');
+      c.width = rect.w;
+      c.height = rect.h;
+      c.getContext('2d').putImageData(new ImageData(data, rect.w, rect.h), 0, 0);
+      liq.frame.writeRegion(rect, c);
+      c.width = 0;
       liq.moved = true;
     }
-    src.width = 0;
     liq.dabs += dabs.length;
     const ms = performance.now() - t;
     liq.ms += ms;
