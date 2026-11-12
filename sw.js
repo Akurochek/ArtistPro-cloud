@@ -1,7 +1,7 @@
 // own prefix: the computer version (artist-cache-*) may share the origin
 const CACHE_PREFIX = 'artist-cloud-';
 // bump with every change: a new version is fetched whole, in the background
-const CACHE_NAME = `${CACHE_PREFIX}v94`;
+const CACHE_NAME = `${CACHE_PREFIX}v95`;
 
 const APP_SHELL = [
   './',
@@ -67,6 +67,11 @@ self.addEventListener('install', event => {
       .then(cache => cache.addAll(APP_SHELL.map(url => new Request(url, { cache: 'reload' }))))
       .then(() => self.skipWaiting()),
   );
+});
+
+// the page asks which version it's running (the debug log notes it)
+self.addEventListener('message', event => {
+  if (event.data === 'version') event.ports[0]?.postMessage(CACHE_NAME.slice(CACHE_PREFIX.length));
 });
 
 self.addEventListener('activate', event => {

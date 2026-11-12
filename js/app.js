@@ -23,6 +23,20 @@ function logLoad() {
   });
 }
 
+// the version the page runs (the service worker's — the files come from
+// its cache), logged at the start and once it's known; '?' without one
+function appVersion() {
+  const sw = navigator.serviceWorker?.controller;
+  if (!sw) return Promise.resolve('?');
+  return new Promise(resolve => {
+    const ch = new MessageChannel();
+    const timer = setTimeout(() => resolve('?'), 2000);
+    ch.port1.onmessage = e => { clearTimeout(timer); resolve(String(e.data)); };
+    sw.postMessage('version', [ch.port2]);
+  });
+}
+appVersion().then(version => dlog('version', { version }));
+
 let editor = null;
 function loadEditor() {
   if (!editor) {
