@@ -58,6 +58,7 @@
       <button data-icon="lasso" id="lassoBtn" class="tool-item"><span>Лассо</span></button>
       <button data-icon="waypoints" id="polyBtn" class="tool-item"><span>Линия по точкам</span></button>
       <button data-icon="spline" id="guideBtn" class="tool-item"><span>Границы для заливки</span></button>
+      <button data-icon="waves" id="liquifyBtn" class="tool-item"><span>Пластика</span></button>
     </div>
 
     <!-- what's used now and then: under "⋯", with words -->
@@ -129,6 +130,15 @@
         <button data-icon="undo-2" id="polyUndoBtn" class="icon-btn small" title="Убрать последнюю точку"></button>
         <button data-icon="x" id="polyCancelBtn" class="icon-btn small" title="Убрать все точки"></button>
         <button data-icon="check" id="polyDoneBtn" class="icon-btn small sel-done-btn" title="Нарисовать линию"></button>
+      </div>
+
+      <!-- liquify: how it bends, how strongly -->
+      <div id="liquifyBar" class="selection-bar tween-bar liquify-bar">
+        <button id="liqPushBtn" class="icon-btn small tween-ease-btn liq-mode" data-mode="push" title="Тянуть за пальцем">Тянуть</button>
+        <button id="liqExpandBtn" class="icon-btn small tween-ease-btn liq-mode" data-mode="expand" title="Раздуть — держите палец">Раздуть</button>
+        <button id="liqPinchBtn" class="icon-btn small tween-ease-btn liq-mode" data-mode="pinch" title="Сжать — держите палец">Сжать</button>
+        <button id="liqTwirlBtn" class="icon-btn small tween-ease-btn liq-mode" data-mode="twirl" title="Закрутить — держите палец">Крутить</button>
+        <button id="liqStrengthBtn" class="icon-btn small tween-ease-btn liq-strength" title="Сила (нажмите — сменить)">Средне</button>
       </div>
 
       <div id="placeBar" class="place-bar">

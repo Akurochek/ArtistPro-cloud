@@ -22,6 +22,7 @@ import { openExportDialog, showExportProgress, updateExportProgress, hideExportD
 import { openBackgroundDialog } from './BackgroundDialog.js';
 import { placeVideo, coversDocument, drawPlaced, placedBounds } from './VideoPlacement.js';
 import { EASINGS, EASING_FNS } from './Easing.js';
+import { applyLiquify, dabsRect, dabSpacing } from './Liquify.js';
 
 // fill borders ("границы"): thin lines the bucket stops at, never exported
 const GUIDE_COLOR = '#00b4ff';
@@ -88,6 +89,9 @@ const editMotionBtn = document.getElementById('editMotionBtn');
 const regenMotionBtn = document.getElementById('regenMotionBtn');
 const polyBtn = document.getElementById('polyBtn');
 const polyBarEl = document.getElementById('polyBar');
+const liquifyBarEl = document.getElementById('liquifyBar');
+const liquifyBtn = document.getElementById('liquifyBtn');
+const liqStrengthBtn = document.getElementById('liqStrengthBtn');
 const polyHintEl = document.getElementById('polyHint');
 const polyModeBtn = document.getElementById('polyModeBtn');
 const polyUndoBtn = document.getElementById('polyUndoBtn');
@@ -561,8 +565,8 @@ export async function startEditor(choice) {
   // --- all mutable state declared up front, before anything gets called ---
   let tool = 'brush';
   let drawTool = 'brush'; // which of brush/eraser the combined button is on
-  const TOOL_ICONS = { brush: 'pencil', eraser: 'eraser', fill: 'paint-bucket', lasso: 'lasso', poly: 'waypoints', guide: 'spline' };
-  const TOOL_NAMES = { brush: 'Кисть', eraser: 'Ластик', fill: 'Заливка', lasso: 'Лассо', poly: 'Линия по точкам', guide: 'Границы для заливки' };
+  const TOOL_ICONS = { brush: 'pencil', eraser: 'eraser', fill: 'paint-bucket', lasso: 'lasso', poly: 'waypoints', guide: 'spline', liquify: 'waves' };
+  const TOOL_NAMES = { brush: 'Кисть', eraser: 'Ластик', fill: 'Заливка', lasso: 'Лассо', poly: 'Линия по точкам', guide: 'Границы для заливки', liquify: 'Пластика' };
   let guideErase = false; // the border tool erases borders instead
   // the brush as it was left last time on this phone: both sizes, the colour
   const BRUSH_KEY = 'artist-brush';
@@ -581,7 +585,7 @@ export async function startEditor(choice) {
   const validSize = v => (Number.isFinite(v) && v > 0 ? v : null);
   let color = /^#[0-9a-f]{6}$/i.test(savedBrush.color) ? savedBrush.color : '#111111';
   // brush and eraser each keep their own size; the slider edits the one in use
-  const toolSizes = { brush: validSize(savedBrush.brush) ?? 8, eraser: validSize(savedBrush.eraser) ?? 30 };
+  const toolSizes = { brush: validSize(savedBrush.brush) ?? 8, eraser: validSize(savedBrush.eraser) ?? 30, liquify: validSize(savedBrush.liquify) ?? 120 };
   let size = toolSizes.brush;
   let strokeRenderer = null;
 
@@ -1608,6 +1612,164 @@ export async function startEditor(choice) {
     polyPoints.forEach((p, i) => overlay.dot(p.x, p.y, i === 0 ? 8 : 7, i === 0 ? '#4a7dff' : '#fff', i === 0 ? '#fff' : '#4a7dff'));
   }
 
+  // ---- liquify (Пластика): bends what's drawn under the circle ----
+
+  const LIQ_KEY = 'artist-liquify';
+  const LIQ_STRENGTHS = [{ v: 0.35, name: 'Слабо' }, { v: 0.65, name: 'Средне' }, { v: 1, name: 'Сильно' }];
+  let liqMode = 'push';
+  let liqStrength = 1; // index into LIQ_STRENGTHS
+  try {
+    const saved = JSON.parse(localStorage.getItem(LIQ_KEY) || '{}');
+    if (['push', 'expand', 'pinch', 'twirl'].includes(saved.mode)) liqMode = saved.mode;
+    if (LIQ_STRENGTHS[saved.strength]) liqStrength = saved.strength;
+  } catch {
+    // defaults
+  }
+  // the touch bending now: { id, layer, frame, at (layer px), pending
+  // [points], raf, made (its touch made the frame), t0, dabs, ms, moved }
+  let liq = null;
+
+  function updateLiquifyBar() {
+    const on = tool === 'liquify';
+    liquifyBarEl.classList.toggle('show', on);
+    liquifyBtn.classList.toggle('active', on);
+    for (const b of liquifyBarEl.querySelectorAll('.liq-mode')) b.classList.toggle('active', b.dataset.mode === liqMode);
+    liqStrengthBtn.textContent = LIQ_STRENGTHS[liqStrength].name;
+  }
+
+  function rememberLiquify() {
+    try {
+      localStorage.setItem(LIQ_KEY, JSON.stringify({ mode: liqMode, strength: liqStrength }));
+    } catch {
+      // not remembered — still applies now
+    }
+  }
+
+  for (const b of liquifyBarEl.querySelectorAll('.liq-mode')) {
+    b.addEventListener('click', () => {
+      liqMode = b.dataset.mode;
+      rememberLiquify();
+      updateLiquifyBar();
+    });
+  }
+  liqStrengthBtn.addEventListener('click', () => {
+    liqStrength = (liqStrength + 1) % LIQ_STRENGTHS.length;
+    rememberLiquify();
+    updateLiquifyBar();
+  });
+  liquifyBarEl.addEventListener('pointerdown', e => e.stopPropagation());
+
+  function liqPoint(e, layer) {
+    const p = docPointFromEvent(e);
+    const dpr = layer.dpr || 1;
+    return { x: p.x * dpr, y: p.y * dpr };
+  }
+
+  function beginLiquify(e) {
+    stopPlayback();
+    const layer = layerManager.activeLayer;
+    if (!layer || layer.kind === 'object') return;
+    const made = ensureFrameHere(layer);
+    // frame still decoding (just switched to it) — ignore this touch
+    if (!history.begin(layer, layer.currentFrameIndex)) return;
+    mode = 'liquify';
+    liq = { id: e.pointerId, layer, frame: layer.currentFrame, at: liqPoint(e, layer), pending: [], raf: 0, made, t0: performance.now(), dabs: 0, ms: 0, moved: false, carry: 0 };
+    trackDrawRing(e);
+    liq.raf = requestAnimationFrame(liquifyTick);
+  }
+
+  function moveLiquify(e) {
+    const samples = e.getCoalescedEvents?.() ?? [];
+    for (const ev of samples.length ? samples : [e]) liq.pending.push(liqPoint(ev, liq.layer));
+    trackDrawRing(e);
+  }
+
+  // the dabs since the last screen refresh, applied in one go: push along
+  // the finger's path; the others once per refresh where the finger is
+  // (held still, they keep going)
+  function liquifyStep() {
+    const r = Math.max(2, (toolSizes.liquify * (liq.layer.dpr || 1)) / 2);
+    const dabs = [];
+    if (liqMode === 'push') {
+      const sp = dabSpacing(r);
+      for (const p of liq.pending) {
+        const dx = p.x - liq.at.x;
+        const dy = p.y - liq.at.y;
+        const len = Math.hypot(dx, dy);
+        if (len < sp) continue; // wait till it's gone far enough
+        const steps = Math.floor(len / sp);
+        for (let i = 0; i < steps; i++) {
+          const x = liq.at.x + (dx * (i + 1)) / steps;
+          const y = liq.at.y + (dy * (i + 1)) / steps;
+          // (the dab at the new place: the picture behind it comes along)
+          dabs.push({ x, y, dx: dx / steps, dy: dy / steps });
+        }
+        liq.at = { x: p.x, y: p.y };
+      }
+    } else {
+      if (liq.pending.length) liq.at = liq.pending[liq.pending.length - 1];
+      dabs.push({ x: liq.at.x, y: liq.at.y, dx: 0, dy: 0 });
+    }
+    liq.pending = [];
+    if (!dabs.length) return;
+    const t = performance.now();
+    const rect = dabsRect(dabs, r);
+    const src = liq.frame.readRegion(rect);
+    const ctx = src.getContext('2d', { willReadFrequently: true });
+    const img = ctx.getImageData(0, 0, rect.w, rect.h);
+    const local = dabs.map(d => ({ x: d.x - rect.x, y: d.y - rect.y, dx: d.dx, dy: d.dy }));
+    if (applyLiquify(img.data, rect.w, rect.h, local, liqMode, r, LIQ_STRENGTHS[liqStrength].v)) {
+      history.touch(rect);
+      ctx.putImageData(img, 0, 0);
+      liq.frame.writeRegion(rect, src);
+      liq.moved = true;
+    }
+    src.width = 0;
+    liq.dabs += dabs.length;
+    const ms = performance.now() - t;
+    liq.ms += ms;
+    perfAdd('liquify-move', ms);
+  }
+
+  function liquifyTick() {
+    if (!liq) return;
+    liq.raf = 0;
+    liquifyStep();
+    liq.raf = requestAnimationFrame(liquifyTick);
+  }
+
+  function finishLiquify() {
+    if (!liq) return;
+    cancelAnimationFrame(liq.raf);
+    if (liq.pending.length) liquifyStep();
+    const { layer, made, moved, t0, dabs, ms } = liq;
+    liq = null;
+    updateHoverRing();
+    history.commit();
+    layersPanel.refreshThumbnail(layer);
+    timeline.refreshThumbnail(layer, layer.currentFrameIndex);
+    if (made) timeline.render();
+    updateHistoryButtons();
+    perf('liquify', t0, { dabs, work: Math.round(ms), mode: liqMode, size: toolSizes.liquify, strength: LIQ_STRENGTHS[liqStrength].v, changed: moved, made });
+  }
+
+  // a second finger: it was a zoom, not a bend — put back as it was
+  function abortLiquify() {
+    if (!liq) return;
+    cancelAnimationFrame(liq.raf);
+    const { layer, made } = liq;
+    liq = null;
+    history.discardPending();
+    if (made) {
+      history.undo(layerManager).then(() => {
+        history.redoStack.pop();
+        timeline.render();
+        updateHistoryButtons();
+      });
+    }
+    layersPanel.refreshThumbnail(layer);
+  }
+
   function updatePolyBar() {
     const on = tool === 'poly';
     polyBarEl.classList.toggle('show', on);
@@ -2149,6 +2311,7 @@ export async function startEditor(choice) {
 
   function beginNav() {
     if (mode === 'draw') abortDraw();
+    if (mode === 'liquify') abortLiquify();
     if (mode === 'fillPending') {
       fillPointerId = null;
       fillDownPoint = null;
@@ -2228,12 +2391,13 @@ export async function startEditor(choice) {
 
   function placeBrushRing(clientX, clientY, pressure = lastPressure) {
     const rect = canvasWrap.getBoundingClientRect();
-    const d = Math.max(3, size * pressure * view.scale);
+    const d = Math.max(3, size * (tool === 'liquify' ? 1 : pressure) * view.scale);
     brushRing.style.width = `${d}px`;
     brushRing.style.height = `${d}px`;
     brushRing.style.left = `${clientX - rect.left}px`;
     brushRing.style.top = `${clientY - rect.top}px`;
     brushRing.classList.toggle('eraser', tool === 'eraser');
+    brushRing.classList.toggle('liquify', tool === 'liquify');
   }
 
   function flashBrushRing() {
@@ -2249,7 +2413,7 @@ export async function startEditor(choice) {
   }
 
   function updateHoverRing() {
-    const usable = ringHover && (tool === 'brush' || tool === 'eraser');
+    const usable = ringHover && (tool === 'brush' || tool === 'eraser' || tool === 'liquify');
     if (usable) placeBrushRing(ringHover.x, ringHover.y);
     brushRing.classList.toggle('show', Boolean(usable));
   }
@@ -2288,6 +2452,7 @@ export async function startEditor(choice) {
     // leaving the line tool: the line placed so far is drawn, not lost
     if (tool === 'poly' && next !== 'poly') commitPoly();
     if (next !== 'poly') polyPoints = [];
+    const prev = tool;
     tool = next;
     updateHoverRing();
     // one button for brush and eraser. Its icon is what a tap switches TO:
@@ -2297,7 +2462,10 @@ export async function startEditor(choice) {
     if (tool === 'brush' || tool === 'eraser') drawTool = tool;
     const target = tool === 'brush' ? 'eraser' : tool === 'eraser' ? 'brush' : drawTool;
     brushBtn.title = target === 'eraser' ? 'Переключить на ластик' : 'Переключить на кисть';
-    if (switched) setSize(toolSizes[drawTool]);
+    // the liquify circle keeps its own size
+    if (tool === 'liquify' && prev !== 'liquify') setSize(toolSizes.liquify);
+    else if (prev === 'liquify' && tool !== 'liquify') setSize(toolSizes[drawTool]);
+    else if (switched) setSize(toolSizes[drawTool]);
     fillBtn.classList.toggle('active', tool === 'fill');
     showToolButton();
     lassoBtn.classList.toggle('active', tool === 'lasso');
@@ -2307,8 +2475,9 @@ export async function startEditor(choice) {
       ? (guideErase ? 'Стирание границ (нажмите — рисовать)' : 'Границы для заливки (нажмите — стирать их)')
       : 'Границы для заливки';
     // the size row: only for what draws a line
-    brushSizeRow.classList.toggle('hidden', !(tool === 'brush' || tool === 'eraser' || tool === 'poly'));
+    brushSizeRow.classList.toggle('hidden', !(tool === 'brush' || tool === 'eraser' || tool === 'poly' || tool === 'liquify'));
     updatePolyBar();
+    updateLiquifyBar();
     updateObjectBar();
     drawSelectionOutline();
   }
@@ -2680,6 +2849,7 @@ export async function startEditor(choice) {
   guidesToggleBtn.addEventListener('click', () => setGuidesVisible(!guidesVisible));
   lassoBtn.addEventListener('click', () => setTool('lasso'));
   polyBtn.addEventListener('click', () => setTool('poly'));
+  liquifyBtn.addEventListener('click', () => setTool('liquify'));
   polyModeBtn.addEventListener('click', () => {
     polyRound = !polyRound;
     try {
@@ -2768,7 +2938,7 @@ export async function startEditor(choice) {
 
   function rememberBrush() {
     try {
-      localStorage.setItem(BRUSH_KEY, JSON.stringify({ brush: toolSizes.brush, eraser: toolSizes.eraser, color }));
+      localStorage.setItem(BRUSH_KEY, JSON.stringify({ brush: toolSizes.brush, eraser: toolSizes.eraser, liquify: toolSizes.liquify, color }));
     } catch {
       // not remembered — still applies now
     }
@@ -2785,7 +2955,7 @@ export async function startEditor(choice) {
 
   function setSize(next) {
     size = Math.max(SIZE_MIN, Math.min(SIZE_MAX, Math.round(next)));
-    toolSizes[drawTool] = size;
+    toolSizes[tool === 'liquify' ? 'liquify' : drawTool] = size;
     showSize();
     rememberBrush();
     flashBrushRing();
@@ -4157,6 +4327,8 @@ export async function startEditor(choice) {
         }
       } else if (tool === 'poly') {
         beginPolyPoint(e, docPointFromEvent(e));
+      } else if (tool === 'liquify') {
+        beginLiquify(e);
       } else {
         // (taken back if this touch turns out to be a two-finger zoom)
         strokeMadeFrame = ensureFrameHere(layerManager.activeLayer);
@@ -4210,6 +4382,8 @@ export async function startEditor(choice) {
         strokeStats.sum += ms;
         strokeStats.max = Math.max(strokeStats.max, ms);
       }
+    } else if (mode === 'liquify' && e.pointerId === liq?.id) {
+      moveLiquify(e);
     } else if (mode === 'lasso' && e.pointerId === lassoPointerId) {
       const docPt = docPointFromEvent(e);
       lassoPoints.push(docPt);
@@ -4286,6 +4460,9 @@ export async function startEditor(choice) {
 
     if (mode === 'draw' && e.pointerId === drawPointerId) {
       finishDraw();
+      mode = 'idle';
+    } else if (mode === 'liquify' && e.pointerId === liq?.id) {
+      finishLiquify();
       mode = 'idle';
     } else if (mode === 'fillPending' && e.pointerId === fillPointerId) {
       const tf = performance.now();

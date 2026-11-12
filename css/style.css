@@ -3278,3 +3278,18 @@ input.tween-count {
   gap: 10px;
   margin-top: 12px;
 }
+
+/* liquify: the mode in use */
+.liquify-bar .liq-mode.active,
+.liquify-bar .liq-strength {
+  color: #fff;
+}
+.liquify-bar .liq-mode {
+  color: #ddd;
+}
+.liquify-bar .liq-mode.active {
+  background: #4a7dff;
+}
+.brush-ring.liquify {
+  border-style: dashed;
+}
