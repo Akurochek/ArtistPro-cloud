@@ -292,9 +292,13 @@ function previewBytes() {
   return n;
 }
 
-// a playback preview (size × size) of a tile picture, keeping its lines:
-// shrunk to twice the size smoothly, then halved keeping the strongest line
-// under each pixel (a thin line doesn't fade into the paper)
+// how much of the strongest line under a preview pixel it keeps: 0 — none,
+// a plain average (the preview is at least the screen's size, so lines look
+// as thick as when not playing; keeping more made them bolder in playback)
+const PREVIEW_KEEP = 0;
+
+// a playback preview (size × size) of a tile picture: shrunk to twice the
+// size smoothly, then halved averaging
 function previewKeepingLines(source, size) {
   const out = smallCanvas(size);
   const ox = out.getContext('2d');
@@ -308,7 +312,7 @@ function previewKeepingLines(source, size) {
   const cx = c.getContext('2d', { willReadFrequently: true });
   cx.imageSmoothingQuality = 'high';
   cx.drawImage(source, 0, 0, mid, mid);
-  const px = keepLinesDown(cx.getImageData(0, 0, mid, mid).data, mid, mid, size, size, 0.7);
+  const px = keepLinesDown(cx.getImageData(0, 0, mid, mid).data, mid, mid, size, size, PREVIEW_KEEP);
   ox.putImageData(new ImageData(px, size, size), 0, 0);
   releaseCanvas(c);
   return out;
@@ -332,7 +336,7 @@ async function sharePreview(blob, size, urgent, base = null, priority = 1e9) {
         let canvas;
         if (blob.type === TILE_TYPE) {
           // decoded and shrunk keeping the lines on a background thread
-          const bitmap = await decodeLimit(async () => (await compute('decodeTile', { bytes: await blob.arrayBuffer(), base: base ? await base.arrayBuffer() : null, bitmap: true, keepDown: size })).bitmap, urgent, priority);
+          const bitmap = await decodeLimit(async () => (await compute('decodeTile', { bytes: await blob.arrayBuffer(), base: base ? await base.arrayBuffer() : null, bitmap: true, keepDown: size, keep: PREVIEW_KEEP })).bitmap, urgent, priority);
           canvas = smallCanvas(size);
           canvas.getContext('2d').drawImage(bitmap, 0, 0, size, size);
           bitmap.close?.();
