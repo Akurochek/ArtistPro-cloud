@@ -1,10 +1,11 @@
-// Turns a video file into a sequence of encoded frames by seeking a hidden
-// <video> element and copying each moment onto a canvas — no demuxer or
+// Turns a video file into a sequence of encoded frames by playing a hidden
+// <video> element fast and copying the right moments onto a canvas (the
+// ones it skipped: sought one by one) — no demuxer or
 // codec library needed, and it decodes whatever the browser itself can play
 // (incl. HEVC .mov straight from an iPhone camera in Safari).
 //
-// Frames are JPEG-encoded one at a time on a single canvas, so the import
-// never holds more than one decoded frame in memory.
+// Frames are JPEG-encoded from a single canvas, a few at a time, so the
+// import never holds more than a few decoded frames in memory.
 
 import { encodeCanvas } from './Frame.js';
 import { drawPlaced } from './VideoPlacement.js';
@@ -116,16 +117,115 @@ export async function extractFrames(opened, { width, height, docWidth, placement
   const ctx = canvas.getContext('2d');
 
   const times = [];
-  for (let t = start; t < end - 1e-6; t += step) times.push(t);
+  for (let i = 0; start + i * step < end - 1e-6; i++) times.push(start + i * step);
 
-  const frames = [];
-  for (let i = 0; i < times.length; i++) {
-    if (isCancelled?.()) return null;
-    await seekTo(video, Math.min(times[i], video.duration - 0.001));
+  // each frame's encoding runs on while the video goes to the next one (a
+  // canvas is copied the moment encoding starts, so the same one is drawn
+  // on again at once); a few at a time, so memory stays small
+  const IN_FLIGHT = 3;
+  const frames = new Array(times.length);
+  const pending = new Set();
+  const took = { play: 0, seek: 0, sought: 0, encodeWait: 0 };
+  let done = 0;
+  // the video's picture now -> frame i
+  const grab = i => {
     ctx.clearRect(0, 0, width, height);
     drawPlaced(ctx, video, placement, width / docWidth);
-    frames.push({ blob: await encodeCanvas(canvas, encoding), duration: ticksPerFrame });
-    onProgress?.(i + 1, times.length);
+    const p = encodeCanvas(canvas, encoding).then(blob => {
+      frames[i] = { blob, duration: ticksPerFrame };
+      onProgress?.(++done, times.length);
+    });
+    pending.add(p);
+    p.finally(() => pending.delete(p)).catch(() => {});
+  };
+  const drain = async (max) => {
+    const t = performance.now();
+    while (pending.size > max) await Promise.race(pending);
+    took.encodeWait += performance.now() - t;
+  };
+
+  let t = performance.now();
+  await seekTo(video, Math.min(times[0], video.duration - 0.001));
+  grab(0);
+  const got = new Set([0]);
+  // the rest caught while the video plays fast (seeking to each frame is
+  // what took the time: every seek decodes from the last key frame); the
+  // ones it skipped past are then sought one by one
+  if (times.length > 1) await catchWhilePlaying(video, times, got, grab, () => pending.size >= IN_FLIGHT, () => drain(IN_FLIGHT - 1), isCancelled);
+  took.play = performance.now() - t;
+  t = performance.now();
+  for (let i = 1; i < times.length; i++) {
+    if (got.has(i)) continue;
+    if (isCancelled?.()) { await Promise.allSettled(pending); return null; }
+    await seekTo(video, Math.min(times[i], video.duration - 0.001));
+    grab(i);
+    took.sought++;
+    await drain(IN_FLIGHT - 1);
   }
+  took.seek = performance.now() - t;
+  await drain(0);
+  if (isCancelled?.()) return null;
+  extractFrames.took = Object.fromEntries(Object.entries(took).map(([k, v]) => [k, Math.round(v)]));
   return frames;
+}
+
+const PLAY_RATE = 2;
+
+// plays the video from frame 0 (already shown) at PLAY_RATE and, for each
+// picture shown, takes the frames whose moment falls in it — the very
+// picture a seek to that moment shows. Frames the browser dropped stay out
+// of `got`. Stops at the last frame, the end, or when no picture comes.
+function catchWhilePlaying(video, times, got, grab, behind, drain, isCancelled) {
+  if (!('requestVideoFrameCallback' in video)) return Promise.resolve();
+  return new Promise(resolve => {
+    let k = 1;
+    let last = -1;
+    let dur = 1 / 30; // a picture's length — the shortest gap seen
+    let finished = false;
+    let watchdog = 0;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(watchdog);
+      video.removeEventListener('ended', finish);
+      video.pause();
+      video.playbackRate = 1;
+      resolve();
+    };
+    const arm = () => {
+      clearTimeout(watchdog);
+      watchdog = setTimeout(finish, 1500);
+    };
+    const onFrame = async (_now, meta) => {
+      if (finished) return;
+      if (isCancelled?.()) return finish();
+      const m = meta.mediaTime;
+      if (last >= 0 && m > last) dur = Math.min(dur, m - last);
+      last = Math.max(last, m);
+      while (k < times.length && times[k] < m + dur - 1e-4) {
+        if (times[k] >= m - 1e-4) {
+          grab(k);
+          got.add(k);
+        }
+        k++;
+      }
+      if (k >= times.length) return finish();
+      video.requestVideoFrameCallback(onFrame);
+      if (!video.paused) arm();
+      // encoding behind: the video waits for it
+      if (behind()) {
+        video.pause();
+        clearTimeout(watchdog);
+        await drain();
+        if (finished) return;
+        arm();
+        video.play().catch(finish);
+      }
+    };
+    video.addEventListener('ended', finish);
+    video.playbackRate = PLAY_RATE;
+    video.requestVideoFrameCallback(onFrame);
+    arm();
+    video.play().catch(finish);
+  });
 }
