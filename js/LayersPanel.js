@@ -10,7 +10,7 @@ export class LayersPanel {
   // onBeforeRemove(layer): about to delete that layer;
   // onMerge(layer): merge that layer into the one under it
   // onTintChange: a layer's color was chosen or taken off
-  constructor(layerManager, listEl, { onChange, onStructureChange, onBeforeRemove, onMerge, onTintChange, onPick, onRendered } = {}) {
+  constructor(layerManager, listEl, { onChange, onStructureChange, onBeforeRemove, onRemoved, onMerge, onTintChange, onPick, onRendered } = {}) {
     this.layerManager = layerManager;
     this.listEl = listEl;
     this.onChange = onChange ?? (() => {});
@@ -21,6 +21,8 @@ export class LayersPanel {
     this.expanded = null;
     this.onStructureChange = onStructureChange ?? (() => {});
     this.onBeforeRemove = onBeforeRemove ?? (() => {});
+    // it was taken out (layer, the index it had) — kept for undo
+    this.onRemoved = onRemoved ?? (() => {});
     this.onMerge = onMerge ?? (() => {});
     this.onTintChange = onTintChange ?? (() => {});
     // the rows were drawn again (the active layer may be another one)
@@ -224,7 +226,9 @@ export class LayersPanel {
         e.stopPropagation();
         if (layers.length <= 1) return;
         this.onBeforeRemove(layer);
-        this.layerManager.removeLayer(layer.id);
+        // taken out, not destroyed: undo brings it back (History)
+        const taken = this.layerManager.detachLayer(layer.id);
+        if (taken) this.onRemoved(taken.layer, taken.index);
         this.render();
         this.onStructureChange();
         this.onChange();

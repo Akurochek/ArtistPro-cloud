@@ -13,7 +13,7 @@ const bytesOf = snaps => snaps.reduce((n, s) => n + (s.canvas ? TILE_BYTES : 0),
 const pieceBytes = p => (p.canvas ? p.canvas.width * p.canvas.height * 4 : 0);
 
 function entryBytes(entry) {
-  if (entry.type === 'object' || entry.type === 'merge') return 0;
+  if (entry.type === 'object' || entry.type === 'merge' || entry.type === 'removeLayer' || entry.type === 'project') return 0;
   if (entry.type === 'objectPiece') return pieceBytes(entry.before) + pieceBytes(entry.after);
   if (entry.type === 'patch') return bytesOf(entry.tiles);
   let n = 0;
@@ -27,7 +27,12 @@ function releaseSnaps(snaps) {
 
 // frees the snapshot canvases an entry holds once it can't be used again
 function releaseEntry(entry) {
-  if (!entry || entry.type === 'object') return;
+  if (!entry || entry.type === 'object' || entry.type === 'project') return;
+  if (entry.type === 'removeLayer') {
+    // a deleted layer that can't come back now
+    entry.layer?.release();
+    return;
+  }
   if (entry.type === 'merge') {
     // what this step would bring back, never to be used now
     for (const f of entry.off.state.frames) f.release();
@@ -49,6 +54,64 @@ function releaseEntry(entry) {
       }
     }
   }
+}
+
+// ---- the layers and the project's settings (not pixels) ----
+// Which layers, in what order, and each one's name, visibility, opacity,
+// colour, frames (the frame objects themselves) and their lengths; the
+// animation's start / end; the background. Taken after every step
+// (main.js), so a change made without a step of its own (a layer added,
+// shown / hidden, a frame made longer, the background…) is undone by
+// putting the last one back.
+
+export function snapshotProject(lm) {
+  return {
+    layers: lm.layers.slice(),
+    props: lm.layers.map(l => ({
+      name: l.name, visible: l.visible, opacity: l.opacity, tint: l.tint ?? null, start: l.start,
+      frames: l.kind === 'object' ? null : l.frames.slice(),
+      durations: l.kind === 'object' ? null : l.frames.map(f => f.duration),
+    })),
+    activeId: lm.activeLayer?.id ?? null,
+    endTime: lm.endTime, startTime: lm.startTime,
+    bg: { mode: lm.backgroundMode, color: lm.backgroundColor, blob: lm.backgroundImageBlob, bitmap: lm.backgroundImageBitmap },
+  };
+}
+
+// the same layers, settings and frames (the selected layer aside)
+export function sameProject(a, b) {
+  if (!a || !b || a.layers.length !== b.layers.length) return false;
+  if (a.endTime !== b.endTime || a.startTime !== b.startTime) return false;
+  if (a.bg.mode !== b.bg.mode || a.bg.color !== b.bg.color || a.bg.blob !== b.bg.blob) return false;
+  for (let i = 0; i < a.layers.length; i++) {
+    if (a.layers[i] !== b.layers[i]) return false;
+    const p = a.props[i];
+    const q = b.props[i];
+    if (p.name !== q.name || p.visible !== q.visible || p.opacity !== q.opacity || p.tint !== q.tint || p.start !== q.start) return false;
+    if (!p.frames) continue;
+    if (p.frames.length !== q.frames.length) return false;
+    for (let k = 0; k < p.frames.length; k++) if (p.frames[k] !== q.frames[k] || p.durations[k] !== q.durations[k]) return false;
+  }
+  return true;
+}
+
+function restoreProject(lm, s) {
+  lm.layers.splice(0, lm.layers.length, ...s.layers);
+  s.layers.forEach((l, i) => {
+    const p = s.props[i];
+    Object.assign(l, { name: p.name, visible: p.visible, opacity: p.opacity, tint: p.tint });
+    if (p.frames) {
+      l.setLayout(p.start, p.frames.slice());
+      p.frames.forEach((f, k) => { f.duration = p.durations[k]; });
+    }
+    l.applyVisualState?.();
+  });
+  lm.endTime = s.endTime;
+  lm.startTime = s.startTime;
+  Object.assign(lm, { backgroundMode: s.bg.mode, backgroundColor: s.bg.color, backgroundImageBlob: s.bg.blob, backgroundImageBitmap: s.bg.bitmap });
+  if (s.activeId != null && lm.layers.some(l => l.id === s.activeId)) lm.setActive(s.activeId);
+  else lm.activeIndex = Math.min(Math.max(0, lm.activeIndex), lm.layers.length - 1);
+  for (const l of lm.layers) l.syncToTime(lm.playhead);
 }
 
 function snapshotRect(frame, rect) {
@@ -187,6 +250,27 @@ export class History {
     this._clearRedo();
   }
 
+  // a layer deleted: taken out (detachLayer — its frames kept), was at
+  // index; undo puts it back there, redo takes it out again
+  pushRemoveLayer(layer, index) {
+    this._push({ type: 'removeLayer', removedId: layer.id, layer, index });
+    this._clearRedo();
+  }
+
+  // the layers / settings changed from `before` (snapshotProject) to how
+  // they are now. tag: the same kind of change again within a second (a
+  // slider being dragged) stays one step
+  recordProject(before, tag = null) {
+    const top = this.undoStack[this.undoStack.length - 1];
+    const now = performance.now();
+    this._clearRedo();
+    if (tag && top?.type === 'project' && top.tag === tag && now - top.at < 1000) {
+      top.at = now;
+      return;
+    }
+    this._push({ type: 'project', snap: before, tag, at: now });
+  }
+
   // an object layer's keys changed (before / after: copies of its keys)
   recordObject(layer, before, after) {
     this._clearRedo();
@@ -303,6 +387,29 @@ export class History {
   // returns the entry to push onto the opposite stack, or null if the
   // entry no longer applies (its layer was deleted)
   async _apply(layerManager, entry, inverse) {
+    if (entry.type === 'project') {
+      // swap: the one kept comes back, the present one is kept for the way back
+      const now = snapshotProject(layerManager);
+      restoreProject(layerManager, entry.snap);
+      entry.snap = now;
+      entry.tag = null;
+      return entry;
+    }
+    if (entry.type === 'removeLayer') {
+      // swap: the layer kept off comes back; one that's in goes off again
+      if (entry.layer) {
+        layerManager.insertLayer(entry.layer, entry.index);
+        entry.layer.syncToTime(layerManager.playhead);
+        layerManager.setActive(entry.removedId);
+        entry.layer = null;
+      } else {
+        const d = layerManager.detachLayer(entry.removedId);
+        if (!d) return null;
+        entry.layer = d.layer;
+        entry.index = d.index;
+      }
+      return entry;
+    }
     const layer = layerManager.getLayer(entry.layerId);
     if (!layer) return null;
 

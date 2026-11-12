@@ -6,7 +6,7 @@ import { setIcon } from './Icons.js';
 import { ColorWheel } from './ColorWheel.js';
 import { mergeDown } from './MergeLayers.js';
 import { LayerManager, drawImageCover } from './LayerManager.js';
-import { History } from './History.js';
+import { History, snapshotProject, sameProject } from './History.js';
 import { StrokeRenderer } from './Stroke.js';
 import { LayersPanel } from './LayersPanel.js';
 import { ViewTransform } from './ViewTransform.js';
@@ -168,7 +168,45 @@ export async function startEditor(choice) {
 
   // autosave: to the phone (IndexedDB), soon after something changed
   let saveTimer = null;
+  // The layers and the project's settings as of the last undo step
+  // (History.snapshotProject). Anything changed since without a step of its
+  // own — a layer added, moved, shown / hidden, its opacity or colour, a
+  // frame made longer, the animation's end, the background, an import —
+  // becomes one when it's saved (every change asks for a save), so every
+  // action can be undone.
+  let projectBase = null;
+
+  // what kind of change: the same again right after (a slider being
+  // dragged) stays one step
+  function changeTag(a, b) {
+    if (a.layers.length !== b.layers.length || a.layers.some((l, i) => l !== b.layers[i])) return null;
+    const kinds = new Set();
+    a.props.forEach((p, i) => {
+      const q = b.props[i];
+      const id = a.layers[i].id;
+      if (p.opacity !== q.opacity) kinds.add(`opacity:${id}`);
+      if (p.tint !== q.tint) kinds.add(`tint:${id}`);
+      if (p.durations && (p.frames.length !== q.frames.length || p.frames.some((f, k) => f !== q.frames[k]))) kinds.add('frames');
+      else if (p.durations && p.durations.some((d, k) => d !== q.durations[k])) kinds.add(`dur:${id}`);
+      if (p.visible !== q.visible || p.name !== q.name || p.start !== q.start) kinds.add('other');
+    });
+    if (a.endTime !== b.endTime || a.startTime !== b.startTime) kinds.add('end');
+    if (a.bg.color !== b.bg.color || a.bg.mode !== b.bg.mode || a.bg.blob !== b.bg.blob) kinds.add('bg');
+    return kinds.size === 1 && !kinds.has('other') && !kinds.has('frames') ? [...kinds][0] : null;
+  }
+
+  function noteProjectChange() {
+    const now = snapshotProject(layerManager);
+    if (projectBase && !sameProject(projectBase, now)) {
+      history.recordProject(projectBase, changeTag(projectBase, now));
+      undoBtn.disabled = history.undoStack.length === 0;
+      redoBtn.disabled = history.redoStack.length === 0;
+    }
+    projectBase = now;
+  }
+
   function scheduleSave() {
+    noteProjectChange();
     clearTimeout(saveTimer);
     saveBtn.classList.add('unsaved'); // a dot: changes not stored yet
     saveTimer = setTimeout(async () => {
@@ -373,8 +411,13 @@ export async function startEditor(choice) {
       // a lifted selection or a stroke in progress belongs to some layer —
       // settle it before anything is deleted
       if (floatingFragment) clearSelection();
-      history.forgetLayer(layer.id);
+      // (its undo steps stay: undoing the deletion brings it back, and
+      // they apply to it again)
+    },
+    onRemoved: (layer, index) => {
+      history.pushRemoveLayer(layer, index);
       updateHistoryButtons();
+      showSaveToast('Слой удалён — «Отменить» вернёт', 'ok', 2200);
     },
   });
   layersPanel.render();
@@ -490,7 +533,7 @@ export async function startEditor(choice) {
 
   // onion skin is drawn by Display from the neighbouring frames — make
   // sure they're decoded, then redraw
-  // a layer merged into the one under it (not undoable, like deleting a layer)
+  // a layer merged into the one under it (undone as one step)
   async function mergeLayerDown(upper) {
     const i = layerManager.layers.indexOf(upper);
     const lower = layerManager.layers[i - 1];
@@ -716,6 +759,8 @@ export async function startEditor(choice) {
     const lifted = Boolean(floatingFragment);
     undoBtn.disabled = lifted || history.undoStack.length === 0;
     redoBtn.disabled = lifted || history.redoStack.length === 0;
+    // this step (or undo / redo) covers what changed: the base moves on
+    projectBase = snapshotProject(layerManager);
     updateMotionBtn(); // a movement's frame drawn on: it can give the movement a new look
     scheduleSave();
   }
