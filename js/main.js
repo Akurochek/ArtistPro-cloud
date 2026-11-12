@@ -2449,7 +2449,7 @@ export async function startEditor(choice) {
     stopPlayback();
     if (floatingFragment) clearSelection();
     // (fetched the first time a video is imported)
-    const [{ openVideo, extractFrames }, { openVideoImportDialog, showVideoImportProgress, hideVideoImportDialog }] = await Promise.all([
+    const [{ openVideo, extractFrames, hasTransparency }, { openVideoImportDialog, showVideoImportProgress, hideVideoImportDialog }] = await Promise.all([
       import('./VideoImport.js'), import('./VideoImportDialog.js'),
     ]);
     // the clip starts on the frame you're on
@@ -2483,7 +2483,9 @@ export async function startEditor(choice) {
       if (!placement) return;
       // JPEG is far smaller but has no transparency — only usable when the
       // video leaves no part of the canvas uncovered
-      const encoding = coversDocument(placement, docWidth, docHeight) ? 'jpeg' : 'png';
+      // (nor when the video itself is see-through somewhere)
+      const seeThrough = await hasTransparency(opened, settings.start, settings.end);
+      const encoding = !seeThrough && coversDocument(placement, docWidth, docHeight) ? 'jpeg' : 'png';
 
       const ref = layerManager.activeLayer ?? layerManager.layers[0];
       const progress = showVideoImportProgress();
@@ -2507,7 +2509,7 @@ export async function startEditor(choice) {
         progress.close();
       }
       if (!frames?.length) return;
-      perf('video-import', ti, { frames: frames.length, encoding, ...extractFrames.took });
+      perf('video-import', ti, { frames: frames.length, encoding, seeThrough, ...extractFrames.took });
 
       const previousActive = layerManager.activeLayer;
       const layer = layerManager.addLayer('Видео', { encoding, atBottom: true });

@@ -171,6 +171,30 @@ export async function extractFrames(opened, { width, height, docWidth, placement
 
 const PLAY_RATE = 2;
 
+// whether the video has see-through parts (a clip with a transparent
+// background: HEVC with alpha .mov from an iPhone app, WebM with alpha) —
+// looked at, small, at its start, middle and end
+export async function hasTransparency(opened, start, end) {
+  const { video } = opened;
+  const c = document.createElement('canvas');
+  c.width = 96;
+  c.height = Math.max(1, Math.round((96 * video.videoHeight) / Math.max(1, video.videoWidth)));
+  const x = c.getContext('2d', { willReadFrequently: true });
+  try {
+    for (const t of [start, (start + end) / 2, end - 0.05]) {
+      await seekTo(video, Math.max(0, Math.min(t, video.duration - 0.001)));
+      x.clearRect(0, 0, c.width, c.height);
+      x.drawImage(video, 0, 0, c.width, c.height);
+      const d = x.getImageData(0, 0, c.width, c.height).data;
+      for (let i = 3; i < d.length; i += 4) if (d[i] < 250) return true;
+    }
+  } catch {
+    // can't tell: kept see-through (PNG) to be safe
+    return true;
+  }
+  return false;
+}
+
 // plays the video from frame 0 (already shown) at PLAY_RATE and, for each
 // picture shown, takes the frames whose moment falls in it — the very
 // picture a seek to that moment shows. Frames the browser dropped stay out
