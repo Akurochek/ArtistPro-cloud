@@ -2027,6 +2027,7 @@ export async function startEditor(choice) {
 
   function finishDraw() {
     const tc = performance.now();
+    if (strokeStats) strokeStats.made = strokeMadeFrame;
     strokeMadeFrame = false; // a real stroke: the frame stays
     updateHoverRing(); // stroke over: back to just the mouse hover ring, if any
     strokeRenderer?.end();
@@ -2042,7 +2043,10 @@ export async function startEditor(choice) {
     // ms: finishing it (undo record, thumbnails); dur: the finger on the glass
     const st = strokeStats;
     strokeStats = null;
-    if (st) perf('stroke', tc, { dur: Math.round(tc - st.t0), moves: st.moves, moveAvg: +(st.sum / (st.moves || 1)).toFixed(1), moveMax: Math.round(st.max), tool });
+    // where it went: the playhead, the frame drawn on (index, length) and
+    // whether the touch made that frame (drawing on an empty stretch)
+    const where = layer ? { ph: layerManager.playhead, frame: layer.currentFrameIndex + 1, of: layer.frameCount, len: layer.currentFrame?.duration, made: st?.made || false } : {};
+    if (st) perf('stroke', tc, { dur: Math.round(tc - st.t0), moves: st.moves, moveAvg: +(st.sum / (st.moves || 1)).toFixed(1), moveMax: Math.round(st.max), tool, ...where });
   }
 
 
