@@ -22,6 +22,16 @@ const TICKS_PER_SECOND = 12; // playback rate (main.js plays at 1000/12 ms)
 // room past the last frame, so the end marker can be pulled further out
 const SLACK_TICKS = 6;
 
+// the playhead's moment as a clock: 4,3 с — 1:04,3 past a minute
+function clockLabel(t) {
+  const tenths = Math.floor((t * 10) / TICKS_PER_SECOND);
+  const s = Math.floor(tenths / 10);
+  const frac = `,${tenths % 10}`;
+  if (s < 60) return `${s}${frac} с`;
+  const m = Math.floor(s / 60);
+  return `${m}:${String(s % 60).padStart(2, '0')}${frac}`;
+}
+
 function ticksLabel(n) {
   const m10 = n % 10;
   const m100 = n % 100;
@@ -160,10 +170,26 @@ export class Timeline {
     }
     if (this.indicatorEl && active?.kind === 'object') {
       const i = active.keys.findIndex(k => k.t === t);
-      this.indicatorEl.textContent = `ключ ${i >= 0 ? i + 1 : '—'}/${active.keys.length}`;
+      this._setIndicator(`ключ ${i >= 0 ? i + 1 : '—'}/${active.keys.length}`, t);
     } else if (this.indicatorEl && active) {
-      this.indicatorEl.textContent = active.ended ? `—/${active.frameCount}` : `${active.currentFrameIndex + 1}/${active.frameCount}`;
+      this._setIndicator(active.ended ? `—/${active.frameCount}` : `${active.currentFrameIndex + 1}/${active.frameCount}`, t);
     }
+  }
+
+  // the frame (n/total) and, under it, the second the playhead is at
+  _setIndicator(frames, t) {
+    const el = this.indicatorEl;
+    if (!el._frames) {
+      el.replaceChildren();
+      el._frames = document.createElement('span');
+      el._frames.className = 'fi-frames';
+      el._time = document.createElement('span');
+      el._time.className = 'fi-time';
+      el.append(el._frames, el._time);
+    }
+    const time = clockLabel(t);
+    if (el._frames.textContent !== frames) el._frames.textContent = frames;
+    if (el._time.textContent !== time) el._time.textContent = time;
   }
 
   render() {
