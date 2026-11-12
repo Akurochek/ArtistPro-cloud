@@ -18,7 +18,7 @@ import { serializeLayers, restoreLayers, makeThumbnail } from './ProjectLayers.j
 import { fitLayerPixels } from './ProjectFormat.js';
 import { Frame, encodeCanvas, releaseCanvas, residentStats, isTransparent, newTileCanvas, tileRange, setPreviewSize, previewSizeNow, dropAllPreviews, releaseFullFrames, TILE, decodeImage } from './Frame.js';
 import { Timeline } from './Timeline.js';
-import { openExportDialog, showExportProgress, updateExportProgress, hideExportDialog } from './ExportDialog.js';
+import { openExportDialog, showExportProgress, updateExportProgress, hideExportDialog, askToShare } from './ExportDialog.js';
 import { openBackgroundDialog } from './BackgroundDialog.js';
 import { placeVideo, coversDocument, drawPlaced, placedBounds } from './VideoPlacement.js';
 import { EASINGS, EASING_FNS } from './Easing.js';
@@ -3909,16 +3909,31 @@ export async function startEditor(choice) {
       import('./VideoExport.js'), import('./ProjectBackup.js'),
     ]);
 
+    // the made file handed over (share sheet / download); after a long
+    // export the phone wants a fresh tap first — a button for it
+    const deliver = async (blob, filename) => {
+      let result = await shareOrDownload(blob, filename);
+      while (result === 'needs-tap') {
+        if (!(await askToShare(`Готово: ${choice === 'apng' ? 'APNG' : filename.split('.').pop().toUpperCase()}, ${(blob.size / 1048576).toFixed(1)} МБ`))) { result = 'closed'; break; }
+        result = await shareOrDownload(blob, filename);
+      }
+      hideExportDialog();
+      dlog('export-done', { choice, result, mb: +(blob.size / 1048576).toFixed(2) });
+    };
+    const failed = (what, e) => {
+      hideExportDialog();
+      dlog('export-error', { choice, msg: String(e?.message ?? e), stack: e?.stack?.slice(0, 600) });
+      alert(what + ': ' + (e?.message ?? e));
+    };
+
     if (choice === 'png' || choice === 'png-transparent') {
       showExportProgress('Сохранение…');
       try {
         // transparent: only the drawing, without the background
         const blob = await exportCurrentFramePNG(layerManager, { transparent: choice === 'png-transparent' });
-        hideExportDialog();
-        await shareOrDownload(blob, `artist-frame-${Date.now()}.png`);
+        await deliver(blob, `artist-frame-${Date.now()}.png`);
       } catch (e) {
-        hideExportDialog();
-        alert('Не удалось сохранить PNG: ' + e.message);
+        failed('Не удалось сохранить PNG', e);
       }
       return;
     }
@@ -3932,11 +3947,9 @@ export async function startEditor(choice) {
         const run = choice === 'apng' ? exportAnimationApng : exportFramesZip;
         const blob = await run(layerManager, { onProgress: (current, total) => updateExportProgress(current, total, 'Сохранение…') });
         perf('export-' + choice, te, { ticks: layerManager.totalDuration, mb: +(blob.size / 1048576).toFixed(1) });
-        hideExportDialog();
-        await shareOrDownload(blob, choice === 'apng' ? `artist-animation-${Date.now()}.png` : `artist-frames-12fps-${Date.now()}.zip`);
+        await deliver(blob, choice === 'apng' ? `artist-animation-${Date.now()}.png` : `artist-frames-12fps-${Date.now()}.zip`);
       } catch (e) {
-        hideExportDialog();
-        alert('Не удалось сохранить анимацию: ' + e.message);
+        failed('Не удалось сохранить анимацию', e);
       }
       return;
     }
@@ -3945,11 +3958,9 @@ export async function startEditor(choice) {
       showExportProgress('Подготовка бэкапа…');
       try {
         const blob = await exportProjectBackup(layerManager, { docWidth, docHeight, name: projectName, cameraPixels: [layerManager.layers[0].pixelWidth, layerManager.layers[0].pixelHeight] });
-        hideExportDialog();
-        await shareOrDownload(blob, `artist-backup-${Date.now()}.artist`);
+        await deliver(blob, `artist-backup-${Date.now()}.artist`);
       } catch (e) {
-        hideExportDialog();
-        alert('Не удалось создать бэкап: ' + e.message);
+        failed('Не удалось создать бэкап', e);
       }
       return;
     }
@@ -3967,11 +3978,9 @@ export async function startEditor(choice) {
         onProgress: (current, total) => updateExportProgress(current, total),
       });
       perf('export-mp4', te, { ticks: layerManager.totalDuration, mb: +(blob.size / 1048576).toFixed(1) });
-      hideExportDialog();
-      await shareOrDownload(blob, `artist-animation-${Date.now()}.mp4`);
+      await deliver(blob, `artist-animation-${Date.now()}.mp4`);
     } catch (e) {
-      hideExportDialog();
-      alert('Не удалось создать MP4: ' + e.message);
+      failed('Не удалось создать MP4', e);
     }
   });
 

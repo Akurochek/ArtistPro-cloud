@@ -137,7 +137,7 @@ export async function exportAnimationApng(layerManager, { onProgress } = {}) {
     ...chunk('acTL', actl),
     ...parts,
     ...chunk('IEND', new Uint8Array(0)),
-  ], { type: 'image/apng' });
+  ], { type: 'image/png' }); // (an APNG is a PNG — phones share it as one)
 }
 
 // --- ZIP of PNG frames (stored as they are: PNG is compressed already) ---

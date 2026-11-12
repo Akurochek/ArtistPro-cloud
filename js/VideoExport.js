@@ -359,6 +359,9 @@ export async function exportAnimationMp4(layerManager, { onProgress } = {}) {
   }
 }
 
+// shared (the share sheet) or downloaded. A share is only allowed right
+// after a tap: after a long export the phone refuses it — then 'needs-tap'
+// (nothing done; ask for a tap and call again from it)
 export async function shareOrDownload(blob, filename) {
   const file = new File([blob], filename, { type: blob.type });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
@@ -367,6 +370,7 @@ export async function shareOrDownload(blob, filename) {
       return 'shared';
     } catch (e) {
       if (e?.name === 'AbortError') return 'cancelled';
+      if (e?.name === 'NotAllowedError') return 'needs-tap';
       // fall through to a plain download if sharing itself failed
     }
   }
@@ -377,6 +381,6 @@ export async function shareOrDownload(blob, filename) {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
   return 'downloaded';
 }

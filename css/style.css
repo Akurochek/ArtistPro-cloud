@@ -3270,3 +3270,11 @@ input.tween-count {
   font-size: 10px;
   opacity: 0.85;
 }
+
+/* export done, the phone wants a tap to share: the button for it */
+.export-ready {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+}

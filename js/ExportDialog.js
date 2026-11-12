@@ -44,6 +44,8 @@ export function openExportDialog() {
 
 export function showExportProgress(label) {
   document.getElementById('exportModal').classList.add('open');
+  document.getElementById('exportReadyView').style.display = 'none';
+  document.querySelector('#exportProgressView .export-progress-track').style.display = '';
   document.getElementById('exportChoiceView').style.display = 'none';
   const progressView = document.getElementById('exportProgressView');
   progressView.style.display = '';
@@ -59,4 +61,30 @@ export function updateExportProgress(current, total, label = 'Кодирован
 
 export function hideExportDialog() {
   document.getElementById('exportModal').classList.remove('open');
+}
+
+// the file is made but the phone wanted a fresh tap to share it: a button
+// for that; resolves true once tapped (then call share from it), false if closed
+export function askToShare(label) {
+  document.getElementById('exportModal').classList.add('open');
+  document.getElementById('exportChoiceView').style.display = 'none';
+  document.getElementById('exportProgressView').style.display = '';
+  document.getElementById('exportProgressLabel').textContent = label;
+  document.querySelector('#exportProgressView .export-progress-track').style.display = 'none';
+  const ready = document.getElementById('exportReadyView');
+  ready.style.display = '';
+  const shareBtn = document.getElementById('exportShareBtn');
+  const closeBtn = document.getElementById('exportReadyCloseBtn');
+  return new Promise(resolve => {
+    const done = v => {
+      shareBtn.removeEventListener('click', onShare);
+      closeBtn.removeEventListener('click', onClose);
+      ready.style.display = 'none';
+      resolve(v);
+    };
+    const onShare = () => done(true);
+    const onClose = () => done(false);
+    shareBtn.addEventListener('click', onShare);
+    closeBtn.addEventListener('click', onClose);
+  });
 }
