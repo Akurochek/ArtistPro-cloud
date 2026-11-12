@@ -2804,11 +2804,16 @@ export async function startEditor(choice) {
     // a short warm-up (at most 1.5 s, usually far less): the first tick
     // waits till every layer's frames are ready to show, so none starts late
     // (its current frame and the next one: the first ticks then don't wait)
+    // with many layers a deeper start (more frames ready ahead, a bit longer
+    // wait): the phone then keeps up from the first second instead of
+    // catching up while it plays (10 layers: 2 frames / 1.5 s, 60: 6 / 3 s)
+    const shown = layerManager.layers.filter(l => l.kind !== 'object' && l.visible).length;
+    const depth = Math.min(6, Math.max(2, Math.ceil(shown / 10)));
     const shownNow = () => layerManager.layers.every(l => {
       if (l.kind === 'object' || !l.visible || l.ended) return true;
-      return l.keepFrames(true).slice(0, 2).every(f => f.isBlank || (previewSizeNow() ? f.previewReady : f.resident));
+      return l.keepFrames(true).slice(0, depth).every(f => f.isBlank || (previewSizeNow() ? f.previewReady : f.resident));
     });
-    let warmUntil = performance.now() + 1500;
+    let warmUntil = performance.now() + Math.min(3000, 1500 + Math.max(0, shown - 10) * 30);
     playTimer = setInterval(() => {
       if (warmUntil) {
         if (performance.now() < warmUntil && !shownNow()) return;

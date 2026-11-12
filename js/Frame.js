@@ -31,7 +31,7 @@
 import { dlog } from './DebugLog.js';
 import { blobKey } from './BlobKey.js';
 import { keepLinesDown, shrinkKeepingLines } from './LineScale.js';
-import { compute } from './Compute.js';
+import { compute, tilePoolSize } from './Compute.js';
 import { TILE_TYPE, canCompress } from './TileCodec.js';
 
 export const TILE = 512;
@@ -93,7 +93,7 @@ function makeLimiter(max) {
   });
 }
 
-const decodeLimit = makeLimiter(4); // (the tile pictures are read on a few background threads side by side)
+const decodeLimit = makeLimiter(tilePoolSize() + 1); // (the tile pictures are read on a few background threads side by side — each busy, and one more ready to go)
 
 // size: null (full) or { width, height }; quality of the shrinking: 'low'
 // (thumbnails) or 'high' (playback previews — Safari's 'low' is nearly

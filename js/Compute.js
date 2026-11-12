@@ -61,10 +61,16 @@ let main = null;
 let tilePool = null;
 const TILE_OPS = new Set(['encodeTile', 'decodeTile', 'mergeTile']);
 
+// how many: all the cores but the page's own and the main background
+// thread's, at most 5 (a phone has 6)
+export function tilePoolSize() {
+  const cores = navigator.hardwareConcurrency || 4;
+  return Math.max(1, Math.min(5, cores - 2));
+}
+
 function tileSlot() {
   if (!tilePool) {
-    const cores = navigator.hardwareConcurrency || 4;
-    const n = Math.max(1, Math.min(3, cores - 2));
+    const n = tilePoolSize();
     tilePool = [];
     for (let i = 0; i < n; i++) tilePool.push(startWorker(false));
   }
