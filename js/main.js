@@ -2329,9 +2329,30 @@ export async function startEditor(choice) {
     if (document.visibilityState === 'hidden') stopPlayback();
   });
 
+  // fn every ms on average, kept to the clock: each wait is till the next
+  // planned moment, not a fixed one after the last (setInterval on a phone
+  // comes a little late each time — 84.7 ms instead of 83.3, a video played
+  // ~2% slower than it was shot); after a long stall (the phone busy) it
+  // starts counting afresh instead of rushing to catch up
+  function startTicker(fn, ms) {
+    let next = performance.now() + ms;
+    let timer = 0;
+    let stopped = false;
+    const run = () => {
+      fn();
+      if (stopped) return; // (stopped from inside fn)
+      next += ms;
+      const now = performance.now();
+      if (now - next > ms * 3) next = now + ms;
+      timer = setTimeout(run, Math.max(0, next - now));
+    };
+    timer = setTimeout(run, ms);
+    return { stop: () => { stopped = true; clearTimeout(timer); } };
+  }
+
   function stopPlayback() {
     if (!playTimer) return;
-    clearInterval(playTimer);
+    playTimer.stop();
     playTimer = null;
     // back to full frames: every layer's frame decoded again — its preview
     // shown till then (Display) — and the previews dropped once they all are
@@ -2486,7 +2507,7 @@ export async function startEditor(choice) {
         progress.close();
       }
       if (!frames?.length) return;
-      perf('video-import', ti, { frames: frames.length });
+      perf('video-import', ti, { frames: frames.length, encoding, ...extractFrames.took });
 
       const previousActive = layerManager.activeLayer;
       const layer = layerManager.addLayer('Видео', { encoding, atBottom: true });
@@ -2814,7 +2835,7 @@ export async function startEditor(choice) {
       return l.keepFrames(true).slice(0, depth).every(f => f.isBlank || (previewSizeNow() ? f.previewReady : f.resident));
     });
     let warmUntil = performance.now() + Math.min(3000, 1500 + Math.max(0, shown - 10) * 30);
-    playTimer = setInterval(() => {
+    playTimer = startTicker(() => {
       if (warmUntil) {
         if (performance.now() < warmUntil && !shownNow()) return;
         warmUntil = 0;
