@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Восстановление слоя</title>
+<style>
+  body { font: 16px -apple-system, system-ui, sans-serif; background: #1e1e1e; color: #eee; margin: 0; padding: 20px 16px; }
+  h1 { font-size: 20px; margin: 0 0 12px; }
+  p { line-height: 1.45; }
+  button { font: inherit; font-size: 18px; padding: 14px 18px; border: 0; border-radius: 12px; background: #4a7dff; color: #fff; width: 100%; margin-top: 12px; }
+  button:disabled { opacity: 0.4; }
+  .ok { color: #7ddc8a; }
+  .err { color: #ff7b7b; }
+  a { color: #8fb0ff; }
+  pre { white-space: pre-wrap; font-size: 12px; color: #aaa; }
+</style>
+</head>
+<body>
+<!--
+  Brings back a layer deleted by mistake: a deleted layer's frames stay in
+  the phone's storage, referred to by nothing, until the app's next start
+  clears such leftovers away (Storage.collectGarbage). This page — fetched
+  from the server, not the app's cache, and without the app's code, so
+  nothing is cleared — finds those leftovers and makes a COPY of the
+  project with them as an extra layer. It deletes and changes nothing.
+-->
+<h1>Восстановление удалённого слоя</h1>
+<p id="status">Ищу…</p>
+<button id="go" disabled>Восстановить в копию проекта</button>
+<p id="result"></p>
+<pre id="details"></pre>
+<script>
+const LOG_URL = new URL('__log', location.href).href;
+const sid = Math.random().toString(36).slice(2, 7);
+function log(type, data) {
+  fetch(LOG_URL, { method: 'POST', body: `${sid} +0ms ${type} ${JSON.stringify(data)}` }).catch(() => {});
+}
+const $ = id => document.getElementById(id);
+const CHUNK = 256;
+const isRef = v => v && typeof v === 'object' && typeof v.$blob === 'string' && Object.keys(v).length === 1;
+function eachRef(value, f) {
+  if (isRef(value)) f(value.$blob);
+  else if (Array.isArray(value)) value.forEach(v => eachRef(v, f));
+  else if (value && typeof value === 'object' && !(value instanceof Blob)) for (const k of Object.keys(value)) eachRef(value[k], f);
+}
+const req = r => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+const done = tx => new Promise((res, rej) => { tx.oncomplete = res; tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error || new Error('прервано')); });
+
+let plan = null;
+
+async function scan() {
+  const d = await req(indexedDB.open('artist-db'));
+  if (![...d.objectStoreNames].includes('chunks')) throw new Error('Нет хранилища кадров');
+  const tx = d.transaction(['projects', 'chunks', 'blobs'], 'readonly');
+  const [projects, chunkKeys, chunkVals] = await Promise.all([
+    req(tx.objectStore('projects').getAll()),
+    req(tx.objectStore('chunks').getAllKeys()),
+    req(tx.objectStore('chunks').getAll()),
+  ]);
+  const usedChunks = new Set();
+  const used = new Set();
+  for (const r of projects) {
+    eachRef(r, k => used.add(k));
+    for (const l of r.layers ?? []) for (const k of l.chunks ?? []) usedChunks.add(k);
+  }
+  const chunks = new Map(chunkKeys.map((k, i) => [k, chunkVals[i]]));
+  for (const k of usedChunks) eachRef(chunks.get(k), r => used.add(r));
+  // leftovers: chunks no project refers to. A deleted layer's ones hold
+  // pictures nothing else holds; older versions of the layers still there
+  // mostly share theirs with them
+  const orphans = [];
+  const sizeReqs = [];
+  const bs = tx.objectStore('blobs');
+  for (const [key, frames] of chunks) {
+    if (usedChunks.has(key) || !Array.isArray(frames)) continue;
+    const refs = new Set();
+    eachRef(frames, r => refs.add(r));
+    if (!refs.size) continue;
+    let fresh = 0;
+    for (const r of refs) if (!used.has(r)) fresh++;
+    const o = { key, frames, refs: refs.size, fresh: fresh / refs.size, bytes: 0 };
+    orphans.push(o);
+    for (const r of refs) sizeReqs.push(req(bs.get(r)).then(b => { if (b instanceof Blob) o.bytes += b.size; }));
+  }
+  await Promise.all(sizeReqs);
+  await done(tx);
+  const candidates = orphans.filter(o => o.fresh >= 0.5).sort((a, b) => a.bytes - b.bytes);
+  const target = projects.slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))[0];
+  const info = {
+    projects: projects.map(p => ({ id: p.id, name: p.name, updated: new Date(p.updatedAt).toISOString(), layers: (p.layers ?? []).map(l => l.name) })),
+    orphans: orphans.length,
+    candidates: candidates.map(c => ({ frames: c.frames.length, refs: c.refs, fresh: +c.fresh.toFixed(2), kb: Math.round(c.bytes / 1024) })),
+    target: target ? target.name : null,
+  };
+  log('recover-scan', info);
+  $('details').textContent = JSON.stringify(info, null, 1);
+  if (!target) {
+    $('status').innerHTML = '<span class="err">Проектов нет.</span>';
+    return;
+  }
+  if (!candidates.length) {
+    $('status').innerHTML = '<span class="err">Удалённого слоя не нашлось — похоже, он уже стёрт.</span>';
+    return;
+  }
+  plan = { db: d, target, candidates };
+  $('status').innerHTML = `Проект «${target.name}». Найдено вариантов удалённого рисунка: <b>${candidates.length}</b>.<br>Будет создана <b>копия</b> проекта с ними в новом слое «Восстановлено» — каждый вариант отдельным кадром, последний кадр скорее всего самый новый. Сам проект не меняется.`;
+  $('go').disabled = false;
+}
+
+async function restore() {
+  $('go').disabled = true;
+  const { db: d, target, candidates } = plan;
+  const template = (target.layers ?? []).find(l => l.kind !== 'object' && l.pixels) ?? (target.layers ?? [])[0] ?? {};
+  // single frames (a drawing): all of them one layer, a variant per frame;
+  // longer chunks (an animation's frames): a layer each
+  const singles = candidates.filter(c => c.frames.length === 1);
+  const longer = candidates.filter(c => c.frames.length > 1);
+  const clean = f => {
+    const { motion, motionEdited, gap, ...rest } = f;
+    return rest;
+  };
+  const stamp = Date.now().toString(36);
+  const newChunks = [];
+  const newLayers = [];
+  const addLayer = (name, frames, visible) => {
+    const keys = [];
+    for (let i = 0; i < frames.length; i += CHUNK) {
+      const key = `crecover-${stamp}-${newChunks.length}`;
+      newChunks.push([key, frames.slice(i, i + CHUNK)]);
+      keys.push(key);
+    }
+    newLayers.push({ name, opacity: 1, visible, tint: null, encoding: 'png', pixels: template.pixels, chunks: keys });
+  };
+  if (singles.length) addLayer('Восстановлено', singles.map(c => ({ ...clean(c.frames[0]), duration: 1 })), true);
+  longer.forEach((c, i) => addLayer(`Восстановлено ${i + 2}`, c.frames.map(clean), !singles.length && i === 0));
+  const copy = { ...target, name: `${target.name} (восстановлено)`, updatedAt: Date.now(), layers: [...(target.layers ?? []), ...newLayers] };
+  delete copy.id;
+  const tx = d.transaction(['projects', 'chunks'], 'readwrite');
+  for (const [key, frames] of newChunks) tx.objectStore('chunks').put(frames, key);
+  const add = tx.objectStore('projects').add(copy);
+  await done(tx);
+  log('recover-done', { id: add.result, name: copy.name, layers: newLayers.map(l => l.name), variants: singles.length, longer: longer.length });
+  $('result').innerHTML = `<span class="ok">Готово: создан проект «${copy.name}».</span><br>Открой приложение: <a href="./index.html">Artist</a>. В копии внизу списка слоёв — «Восстановлено»; листай его кадры и оставь нужный. Остальные кадры этого слоя потом удали.`;
+}
+
+$('go').addEventListener('click', () => restore().catch(e => {
+  log('recover-error', { msg: String(e?.message || e) });
+  $('result').innerHTML = `<span class="err">Ошибка: ${e?.message || e}</span>`;
+}));
+scan().catch(e => {
+  log('recover-error', { msg: String(e?.message || e) });
+  $('status').innerHTML = `<span class="err">Ошибка: ${e?.message || e}</span>`;
+});
+</script>
+</body>
+</html>
