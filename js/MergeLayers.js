@@ -9,13 +9,15 @@
 // (a short layer looping) reuses the same encoded tiles.
 
 import { Frame, TILE, encodeCanvas, isTransparent, newTileCanvas, releaseCanvas } from './Frame.js';
+import { mergeKind } from './LayerStack.js';
 import { compute } from './Compute.js';
 import { TILE_TYPE } from './TileCodec.js';
 
 // the tiles of a and b laid over each other ({ x, y, blob } list).
 // parts: [{ frame, opacity, clip }] bottom first; clip: { w, h } — only
-// the camera rect of that part shows (a video layer is black past it)
-async function compositeTiles(parts, encoding) {
+// the camera rect of that part shows (a video layer is black past it).
+// kind (mergeKind): how the second is laid over the first; multiply: it darkens
+async function compositeTiles(parts, encoding, kind = 'over', multiply = false) {
   const keys = new Map();
   for (const { frame } of parts) {
     if (!frame) continue;
@@ -25,18 +27,35 @@ async function compositeTiles(parts, encoding) {
   for (const [k, [tx, ty]] of keys) {
     const c = newTileCanvas();
     const ctx = c.getContext('2d');
-    for (const { frame, opacity, clip } of parts) {
+    for (const [i, { frame, opacity, clip }] of parts.entries()) {
       const t = frame?.tiles.get(k);
       if (!t?.canvas) continue;
+      let src = t.canvas;
+      let cut = null;
       ctx.save();
+      if (i > 0 && multiply) {
+        ctx.globalCompositeOperation = 'multiply';
+        if (kind === 'onBase') {
+          // (multiply paints past what's there: cut to the base first)
+          cut = newTileCanvas();
+          const cctx = cut.getContext('2d');
+          cctx.drawImage(t.canvas, 0, 0);
+          cctx.globalCompositeOperation = 'destination-in';
+          cctx.drawImage(c, 0, 0);
+          src = cut;
+        }
+      } else if (i > 0 && kind === 'onBase') {
+        ctx.globalCompositeOperation = 'source-atop';
+      }
       ctx.globalAlpha = opacity;
       if (clip) {
         ctx.beginPath();
         ctx.rect(-tx * TILE, -ty * TILE, clip.w, clip.h);
         ctx.clip();
       }
-      ctx.drawImage(t.canvas, 0, 0);
+      ctx.drawImage(src, 0, 0);
       ctx.restore();
+      if (cut) releaseCanvas(cut);
     }
     if (!isTransparent(c)) out.push({ x: tx, y: ty, blob: await encodeCanvas(c, encoding) });
     releaseCanvas(c);
@@ -45,7 +64,7 @@ async function compositeTiles(parts, encoding) {
 }
 
 // the merged picture (and fill borders) of one lower frame + one upper frame
-async function mergePair(lower, fl, upper, fu, encoding) {
+async function mergePair(lower, fl, upper, fu, encoding, kind) {
   const frames = [fl, fu, fl?.guide, fu?.guide].filter(Boolean);
   for (const f of frames) f.pins++; // stay decoded while we read them
   try {
@@ -53,9 +72,10 @@ async function mergePair(lower, fl, upper, fu, encoding) {
     const camera = { w: lower.pixelWidth, h: lower.pixelHeight };
     const clipFor = l => (l.encoding === 'jpeg' && encoding !== 'jpeg' ? camera : null);
     const tiles = await compositeTiles([
-      { frame: fl, opacity: lower.opacity, clip: clipFor(lower) },
+      // (its base's opacity stays the layer's own: it's the group's)
+      { frame: fl, opacity: kind === 'onBase' ? 1 : lower.opacity, clip: clipFor(lower) },
       { frame: fu, opacity: upper.opacity, clip: clipFor(upper) },
-    ], encoding);
+    ], encoding, kind, upper.blend === 'multiply');
     const guide = await compositeTiles([
       { frame: fl?.guide, opacity: 1, clip: null },
       { frame: fu?.guide, opacity: 1, clip: null },
@@ -113,7 +133,8 @@ async function mergePairFast(lower, fl, upper, fu) {
 export async function mergeDown(layerManager, upper, onProgress) {
   const i = layerManager.layers.indexOf(upper);
   const lower = layerManager.layers[i - 1];
-  if (!lower) return null;
+  const kind = mergeKind(layerManager.layers, upper);
+  if (!lower || !kind) return null;
 
   // as long as the longer of the two; past its end the shorter one is empty
   const T = Math.max(lower.totalDuration, upper.totalDuration);
@@ -148,7 +169,7 @@ export async function mergeDown(layerManager, upper, onProgress) {
     if (!made.has(p.key)) {
       const fl = lower.frames[p.li] ?? null;
       const fu = upper.frames[p.ui] ?? null;
-      made.set(p.key, (async () => (await mergePairFast(lower, fl, upper, fu)) ?? mergePair(lower, fl, upper, fu, encoding))());
+      made.set(p.key, (async () => (kind === 'over' ? await mergePairFast(lower, fl, upper, fu) : null) ?? mergePair(lower, fl, upper, fu, encoding, kind))());
     }
     const m = await made.get(p.key);
     onProgress?.(++done, pieces.length);
@@ -172,5 +193,5 @@ export async function mergeDown(layerManager, upper, onProgress) {
     }
     return f;
   });
-  return { lower, frames, encoding };
+  return { lower, frames, encoding, opacity: kind === 'onBase' ? lower.opacity : 1 };
 }

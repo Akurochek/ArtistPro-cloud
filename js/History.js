@@ -68,7 +68,7 @@ export function snapshotProject(lm) {
   return {
     layers: lm.layers.slice(),
     props: lm.layers.map(l => ({
-      name: l.name, visible: l.visible, opacity: l.opacity, tint: l.tint ?? null, start: l.start,
+      name: l.name, visible: l.visible, opacity: l.opacity, tint: l.tint ?? null, clip: l.clip, blend: l.blend, start: l.start,
       frames: l.kind === 'object' ? null : l.frames.slice(),
       durations: l.kind === 'object' ? null : l.frames.map(f => f.duration),
     })),
@@ -87,7 +87,7 @@ export function sameProject(a, b) {
     if (a.layers[i] !== b.layers[i]) return false;
     const p = a.props[i];
     const q = b.props[i];
-    if (p.name !== q.name || p.visible !== q.visible || p.opacity !== q.opacity || p.tint !== q.tint || p.start !== q.start) return false;
+    if (p.name !== q.name || p.visible !== q.visible || p.opacity !== q.opacity || p.tint !== q.tint || p.clip !== q.clip || p.blend !== q.blend || p.start !== q.start) return false;
     if (!p.frames) continue;
     if (p.frames.length !== q.frames.length) return false;
     for (let k = 0; k < p.frames.length; k++) if (p.frames[k] !== q.frames[k] || p.durations[k] !== q.durations[k]) return false;
@@ -99,7 +99,7 @@ function restoreProject(lm, s) {
   lm.layers.splice(0, lm.layers.length, ...s.layers);
   s.layers.forEach((l, i) => {
     const p = s.props[i];
-    Object.assign(l, { name: p.name, visible: p.visible, opacity: p.opacity, tint: p.tint });
+    Object.assign(l, { name: p.name, visible: p.visible, opacity: p.opacity, tint: p.tint, clip: p.clip, blend: p.blend });
     if (p.frames) {
       l.setLayout(p.start, p.frames.slice());
       p.frames.forEach((f, k) => { f.duration = p.durations[k]; });

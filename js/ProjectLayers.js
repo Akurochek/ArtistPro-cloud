@@ -2,6 +2,7 @@
 // restoreLayers), and its thumbnail. Apart from Storage so the home screen,
 // which only lists and opens projects, doesn't need the frames code.
 
+import { paintLayers, StackPads } from './LayerStack.js';
 import { Frame, readFrameImage, drawFrameImage, extentFromRect, rectFromExtent, encodeCanvas, TILE } from './Frame.js';
 
 // only frames whose pixels changed since the last save get re-encoded
@@ -21,7 +22,7 @@ export function serializeLayers(layerManager) {
       }
       const { blob, w, h } = layer.piece;
       return {
-        kind: 'object', name: layer.name, opacity: layer.opacity, visible: layer.visible, tint: layer.tint ?? null,
+        kind: 'object', name: layer.name, opacity: layer.opacity, visible: layer.visible, tint: layer.tint ?? null, clip: layer.clip || undefined, blend: layer.blend === 'multiply' ? 'multiply' : undefined,
         encoding: 'png', frames: [], object: { piece: { blob, w, h }, keys: layer.keys.map(k => ({ ...k })) },
       };
     }
@@ -77,7 +78,7 @@ export function serializeLayers(layerManager) {
     // pixels: the scale the tiles are drawn at — so a later version that
     // draws at another one can convert them (ProjectFormat.fitLayerPixels)
     return {
-      name: layer.name, opacity: layer.opacity, visible: layer.visible, tint: layer.tint ?? null, encoding: layer.encoding,
+      name: layer.name, opacity: layer.opacity, visible: layer.visible, tint: layer.tint ?? null, clip: layer.clip || undefined, blend: layer.blend === 'multiply' ? 'multiply' : undefined, encoding: layer.encoding,
       pixels: { dpr: layer.dpr, tileSize: TILE }, frames, motions: motions.length ? motions : undefined, start: layer.start || undefined,
     };
   }));
@@ -125,6 +126,8 @@ export function restoreLayers(layerManager, savedLayers) {
       layer.opacity = saved.opacity;
       layer.visible = saved.visible;
       layer.tint = saved.tint ?? null;
+      layer.clip = Boolean(saved.clip);
+      layer.blend = saved.blend === 'multiply' ? 'multiply' : 'normal';
       layer.ready().catch(() => {});
       continue;
     }
@@ -132,6 +135,8 @@ export function restoreLayers(layerManager, savedLayers) {
     layer.opacity = saved.opacity;
     layer.visible = saved.visible;
     layer.tint = saved.tint ?? null;
+    layer.clip = Boolean(saved.clip);
+    layer.blend = saved.blend === 'multiply' ? 'multiply' : 'normal';
     layer.start = saved.start ?? 0;
     layer.replaceFrames(saved.frames.map(f => {
       const duration = Math.max(1, Math.round(f.duration ?? 1));
@@ -168,24 +173,31 @@ export async function makeThumbnail(layerManager, docWidth, docHeight, maxSize =
   c.height = h;
   const ctx = c.getContext('2d');
   layerManager.drawBackgroundOnto(ctx, w, h);
+  const sources = [];
+  const draws = [];
   for (const layer of layerManager.layers) {
-    if (!layer.visible) continue;
-    if (layer.ended) continue; // past its last frame: nothing there
-    if (layer.kind === 'object') {
+    let draw = null;
+    if (!layer.visible || layer.ended) {
+      // (past its last frame: nothing there)
+    } else if (layer.kind === 'object') {
       await layer.ready().catch(() => {});
-      ctx.save();
-      ctx.globalAlpha = layer.opacity;
-      ctx.scale(w / docWidth, h / docHeight);
-      layer.drawAt(ctx, layer.time);
-      ctx.restore();
-      continue;
+      draw = to => {
+        to.scale(w / docWidth, h / docHeight);
+        layer.drawAt(to, layer.time);
+      };
+    } else {
+      const src = await readFrameImage(layer.currentFrame, { width: w, height: h }).catch(() => null);
+      if (src) {
+        sources.push(src);
+        draw = to => drawFrameImage(to, src, w, h);
+      }
     }
-    const src = await readFrameImage(layer.currentFrame, { width: w, height: h }).catch(() => null);
-    if (!src) continue;
-    ctx.globalAlpha = layer.opacity;
-    drawFrameImage(ctx, src, w, h);
-    src.release();
+    draws.push(draw);
   }
+  const pads = new StackPads();
+  paintLayers(ctx, layerManager.layers, draws, pads);
+  pads.release();
+  for (const src of sources) src.release();
   ctx.globalAlpha = 1;
   return new Promise(resolve => c.toBlob(blob => resolve(blob), 'image/png'));
 }

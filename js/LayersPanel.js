@@ -1,5 +1,6 @@
 import { readFrameImage, drawFrameImage } from './Frame.js';
 import { setIcon } from './Icons.js';
+import { isClipped, mergeKind } from './LayerStack.js';
 
 // a layer's color, one tap: blue, red, green, orange
 const TINT_PRESETS = ['#2563eb', '#e11d48', '#16a34a', '#f59e0b'];
@@ -10,7 +11,7 @@ export class LayersPanel {
   // onBeforeRemove(layer): about to delete that layer;
   // onMerge(layer): merge that layer into the one under it
   // onTintChange: a layer's color was chosen or taken off
-  constructor(layerManager, listEl, { onChange, onStructureChange, onBeforeRemove, onRemoved, onMerge, onTintChange, onPick, onRendered } = {}) {
+  constructor(layerManager, listEl, { onChange, onStructureChange, onBeforeRemove, onRemoved, onMerge, onAddShade, onTintChange, onPick, onRendered } = {}) {
     this.layerManager = layerManager;
     this.listEl = listEl;
     this.onChange = onChange ?? (() => {});
@@ -24,6 +25,8 @@ export class LayersPanel {
     // it was taken out (layer, the index it had) — kept for undo
     this.onRemoved = onRemoved ?? (() => {});
     this.onMerge = onMerge ?? (() => {});
+    // a shading layer wanted over that layer
+    this.onAddShade = onAddShade ?? (() => {});
     this.onTintChange = onTintChange ?? (() => {});
     // the rows were drawn again (the active layer may be another one)
     this.onRendered = onRendered ?? (() => {});
@@ -125,7 +128,7 @@ export class LayersPanel {
 
     for (const layer of layers) {
       const row = document.createElement('div');
-      row.className = 'layer-row' + (layer === this.layerManager.activeLayer ? ' active' : '');
+      row.className = 'layer-row' + (layer === this.layerManager.activeLayer ? ' active' : '') + (isClipped(layers, layers.indexOf(layer)) ? ' clipped' : '');
       layer._rowEl = row;
 
       const thumbEl = document.createElement('canvas');
@@ -201,6 +204,15 @@ export class LayersPanel {
       tintRow.appendChild(tintOff);
 
       main.appendChild(nameEl);
+      const tied = isClipped(layers, layers.indexOf(layer));
+      const dark = layer.blend === 'multiply';
+      const note = tied ? (dark ? '↓ умножение' : '↓ поверх нижнего') : dark ? 'умножение' : '';
+      if (note) {
+        const noteEl = document.createElement('div');
+        noteEl.className = 'layer-note';
+        noteEl.textContent = note;
+        main.appendChild(noteEl);
+      }
 
       const controls = document.createElement('div');
       controls.className = 'layer-controls';
@@ -241,7 +253,7 @@ export class LayersPanel {
       setIcon(mergeBtn, 'merge');
       mergeBtn.insertAdjacentHTML('beforeend', '<span>Слить вниз</span>');
       mergeBtn.title = 'Объединить со слоем ниже';
-      mergeBtn.disabled = !below || !layer.visible || !below.visible || layer.kind === 'object' || below.kind === 'object';
+      mergeBtn.disabled = !below || !mergeKind(layers, layer);
       mergeBtn.addEventListener('click', e => {
         e.stopPropagation();
         if (!mergeBtn.disabled) this.onMerge(layer);
@@ -297,6 +309,42 @@ export class LayersPanel {
         };
         line('Прозрачность', opacitySlider);
         line('Цвет', tintRow);
+        // one of a few words, the one in use marked
+        const choice = (options, value, set) => {
+          const box = document.createElement('div');
+          box.className = 'layer-choice';
+          for (const [v, text] of options) {
+            const b = document.createElement('button');
+            b.textContent = text;
+            b.classList.toggle('active', v === value);
+            b.setAttribute('aria-pressed', String(v === value));
+            b.addEventListener('click', () => {
+              if (v === value) return;
+              set(v);
+              layer.applyVisualState();
+              this.render();
+              this.onChange();
+            });
+            box.appendChild(b);
+          }
+          return box;
+        };
+        if (below) line('Где видно', choice([[false, 'Везде'], [true, 'Поверх нижнего']], Boolean(layer.clip), v => { layer.clip = v; }));
+        line('Наложение', choice([['normal', 'Обычное'], ['multiply', 'Умножение']], layer.blend, v => { layer.blend = v; }));
+        if (!tied) {
+          const shadeRow = document.createElement('div');
+          shadeRow.className = 'layer-actions';
+          const shadeBtn = document.createElement('button');
+          shadeBtn.className = 'layer-shade-btn';
+          shadeBtn.textContent = 'Слой для теней';
+          shadeBtn.title = 'Новый слой: виден только поверх этого и затемняет его';
+          shadeBtn.addEventListener('click', () => {
+            this.expanded = null;
+            this.onAddShade(layer);
+          });
+          shadeRow.appendChild(shadeBtn);
+          details.appendChild(shadeRow);
+        }
         const actions = document.createElement('div');
         actions.className = 'layer-actions';
         actions.appendChild(mergeBtn);

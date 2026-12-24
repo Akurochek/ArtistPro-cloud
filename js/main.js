@@ -9,6 +9,7 @@ import { LayerManager, drawImageCover } from './LayerManager.js';
 import { History, snapshotProject, sameProject } from './History.js';
 import { StrokeRenderer } from './Stroke.js';
 import { SoftStroke } from './SoftStroke.js';
+import { isClipped, baseOf, paintLayers, StackPads } from './LayerStack.js';
 import { LayersPanel } from './LayersPanel.js';
 import { ViewTransform } from './ViewTransform.js';
 import { centroid, distance, angle } from './GestureMath.js';
@@ -193,7 +194,7 @@ export async function startEditor(choice) {
       if (p.tint !== q.tint) kinds.add(`tint:${id}`);
       if (p.durations && (p.frames.length !== q.frames.length || p.frames.some((f, k) => f !== q.frames[k]))) kinds.add('frames');
       else if (p.durations && p.durations.some((d, k) => d !== q.durations[k])) kinds.add(`dur:${id}`);
-      if (p.visible !== q.visible || p.name !== q.name || p.start !== q.start) kinds.add('other');
+      if (p.visible !== q.visible || p.name !== q.name || p.start !== q.start || p.clip !== q.clip || p.blend !== q.blend) kinds.add('other');
     });
     if (a.endTime !== b.endTime || a.startTime !== b.startTime) kinds.add('end');
     if (a.bg.color !== b.bg.color || a.bg.mode !== b.bg.mode || a.bg.blob !== b.bg.blob) kinds.add('bg');
@@ -399,6 +400,7 @@ export async function startEditor(choice) {
       renderOnionSkin();
     },
     onMerge: layer => mergeLayerDown(layer),
+    onAddShade: layer => addShadeLayer(layer),
     // a layer picked: the frame strip shows its frames, the panel closes
     onPick: () => {
       timeline.render();
@@ -538,6 +540,14 @@ export async function startEditor(choice) {
 
   // onion skin is drawn by Display from the neighbouring frames — make
   // sure they're decoded, then redraw
+  // a piece taken from `layer` onto a layer of its own (`made`, just added
+  // over it) looks as it did there: tied and laid over the same way
+  function keepTie(layer, made) {
+    const tied = isClipped(layerManager.layers, layerManager.layers.indexOf(layer));
+    made.blend = layer.blend;
+    if (tied) made.clip = true;
+  }
+
   // a layer merged into the one under it (undone as one step)
   async function mergeLayerDown(upper) {
     const i = layerManager.layers.indexOf(upper);
@@ -561,7 +571,7 @@ export async function startEditor(choice) {
     // the merged frames on the lower layer (opacity and colour baked into
     // the pixels, running from 0); both layers as they were kept, so the
     // merge can be undone
-    const before = lower.swapState({ frames: result.frames, encoding: result.encoding, opacity: 1, start: 0, tint: null });
+    const before = lower.swapState({ frames: result.frames, encoding: result.encoding, opacity: result.opacity, start: 0, tint: null, clip: lower.clip, blend: lower.blend });
     const taken = layerManager.detachLayer(upper.id);
     history.pushMerge(lower, upper, taken?.index ?? i, before);
     layerManager.setActive(lower.id);
@@ -1635,7 +1645,8 @@ export async function startEditor(choice) {
     selection = null;
     lassoMode = 'add';
     const t = layerManager.playhead;
-    layerManager.addObjectLayer('Объект', { piece, keys: [{ t, ...pose }, { t: t + 12, ...pose }] }, { above: layer });
+    const made = layerManager.addObjectLayer('Объект', { piece, keys: [{ t, ...pose }, { t: t + 12, ...pose }] }, { above: layer });
+    keepTie(layer, made);
     layersPanel.render();
     layersPanel.refreshThumbnail(layer);
     timeline.render();
@@ -2353,12 +2364,24 @@ export async function startEditor(choice) {
       seen.height = area.h;
       const sctx = seen.getContext('2d');
       let guides = null;
-      for (const l of layerManager.layers) {
+      for (const [i, l] of layerManager.layers.entries()) {
         if (!l.visible) continue;
-        if (l === layer) {
+        // tied to another: only what's over that one's picture is seen
+        const base = baseOf(layerManager.layers, i);
+        if (base && !base.visible) continue;
+        const cut = c => {
+          if (!base || base.kind === 'object' || base.encoding === 'jpeg' || !base.currentFrame?.resident) return;
+          const b = base.currentFrame.readRegion(area);
+          const cctx = c.getContext('2d');
+          cctx.globalCompositeOperation = 'destination-in';
+          cctx.drawImage(b, 0, 0);
+          releaseCanvas(b);
+        };
+        if (l === layer && !base) {
           sctx.drawImage(region, 0, 0);
         } else if (l.encoding !== 'jpeg' && l.currentFrame?.resident) {
           const c = l.currentFrame.readRegion(area);
+          cut(c);
           sctx.drawImage(c, 0, 0);
           releaseCanvas(c);
         }
@@ -2731,6 +2754,17 @@ export async function startEditor(choice) {
       e.preventDefault();
     }
   }, true);
+
+  // a layer for shading over `base`: tied to it and darkening it
+  function addShadeLayer(base) {
+    const layer = layerManager.addLayer(`Тени ${layerManager.layers.length + 1}`, { above: base });
+    layer.clip = true;
+    layer.blend = 'multiply';
+    layersPanel.render();
+    timeline.render();
+    display.invalidate();
+    scheduleSave();
+  }
 
   addLayerBtn.addEventListener('click', () => {
     // right over the selected layer
@@ -3894,6 +3928,7 @@ export async function startEditor(choice) {
     layersPanel.refreshThumbnail(layer);
 
     const ml = layerManager.addLayer('Движение', { above: layer });
+    keepTie(layer, ml);
     showExportProgress('Создание кадров…');
     try {
       const frames = await motionFrames(ml, fragment, center, placements, new Map(), 0);
@@ -4381,19 +4416,20 @@ export async function startEditor(choice) {
       drawImageCover(ctx, layerManager.backgroundImageBitmap, docWidth, docHeight);
       ctx.restore();
     }
-    for (const l of layerManager.layers) {
+    const pads = new StackPads();
+    paintLayers(ctx, layerManager.layers, layerManager.layers.map(l => {
       const f = l.shownFrame;
-      if (!l.visible || l.ended || !f?.resident) continue;
-      if (l.encoding === 'jpeg' && !inCamera) continue; // a video layer ends at the camera
+      if (!l.visible || l.ended || !f?.resident) return null;
+      if (l.encoding === 'jpeg' && !inCamera) return null; // a video layer ends at the camera
       const X = Math.floor(p.x * l.dpr);
       const Y = Math.floor(p.y * l.dpr);
       const tx = Math.floor(X / TILE);
       const ty = Math.floor(Y / TILE);
       const t = f.tiles.get(`${tx},${ty}`);
-      if (!t?.canvas) continue;
-      ctx.globalAlpha = l.opacity;
-      ctx.drawImage(t.canvas, X - tx * TILE, Y - ty * TILE, 1, 1, 0, 0, 1, 1);
-    }
+      if (!t?.canvas) return null;
+      return to => to.drawImage(t.canvas, X - tx * TILE, Y - ty * TILE, 1, 1, 0, 0, 1, 1);
+    }), pads);
+    pads.release();
     const [r, g, b] = ctx.getImageData(0, 0, 1, 1).data;
     releaseCanvas(c);
     return `#${[r, g, b].map(v => v.toString(16).padStart(2, '0')).join('')}`;

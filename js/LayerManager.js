@@ -1,4 +1,5 @@
 import { Layer } from './Layer.js';
+import { placeAbove } from './LayerStack.js';
 import { ObjectLayer } from './ObjectLayer.js';
 import { setKeepProvider, setPreviewKeepProvider, previewSizeNow, invalidateDisplay } from './Frame.js';
 
@@ -128,8 +129,9 @@ export class LayerManager {
       this.layers.unshift(layer);
       this.activeIndex = 0;
     } else if (aboveIndex !== -1) {
-      this.layers.splice(aboveIndex + 1, 0, layer);
-      this.activeIndex = aboveIndex + 1;
+      const at = placeAbove(this.layers, aboveIndex);
+      this.layers.splice(at, 0, layer);
+      this.activeIndex = at;
     } else {
       this.layers.push(layer);
       this.activeIndex = this.layers.length - 1;
@@ -144,8 +146,9 @@ export class LayerManager {
     layer.syncToTime(this.playhead);
     const aboveIndex = above ? this.layers.indexOf(above) : -1;
     if (aboveIndex !== -1) {
-      this.layers.splice(aboveIndex + 1, 0, layer);
-      this.activeIndex = aboveIndex + 1;
+      const at = placeAbove(this.layers, aboveIndex);
+      this.layers.splice(at, 0, layer);
+      this.activeIndex = at;
     } else {
       this.layers.push(layer);
       this.activeIndex = this.layers.length - 1;

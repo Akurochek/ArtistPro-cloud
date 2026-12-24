@@ -223,6 +223,8 @@ export async function exportProjectBackupV1(layerManager, meta) {
     opacity: layer.opacity,
     visible: layer.visible,
     tint: layer.tint ?? null,
+    clip: layer.clip,
+    blend: layer.blend,
     encoding: layer.encoding,
     // an object layer: its picture and key poses
     kind: layer.kind,
@@ -332,6 +334,8 @@ export async function importProjectBackup(file) {
     opacity: layer.opacity,
     visible: layer.visible,
     tint: layer.tint ?? null,
+    clip: layer.clip,
+    blend: layer.blend,
     encoding: layer.encoding || 'png',
     kind: layer.kind,
     start: layer.start ?? 0,

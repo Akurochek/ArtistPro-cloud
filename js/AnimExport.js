@@ -58,6 +58,7 @@ async function eachPicture(layerManager, onPicture, onProgress) {
   } finally {
     for (const p of state.sources.values()) p.then(s => { s?.image?.release(); for (const x of s?.tiles ?? []) x.bitmap.close?.(); }).catch(() => {});
     state.sources.clear();
+    state.pads?.release();
   }
   return { width, height, total };
 }

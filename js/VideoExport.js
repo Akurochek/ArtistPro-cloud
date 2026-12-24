@@ -1,3 +1,4 @@
+import { paintLayers, StackPads } from './LayerStack.js';
 import { muxMp4, StreamingMp4Writer } from './Mp4Muxer.js';
 import { readFrameImage, drawFrameImage, decodeImage, TILE } from './Frame.js';
 
@@ -85,18 +86,19 @@ function alignTo16(n) {
 export async function compositeAt(layerManager, tick, ctx, width, height, sources = new Map(), { transparent = false } = {}) {
   ctx.clearRect(0, 0, width, height);
   if (!transparent) layerManager.drawBackgroundOnto(ctx, width, height);
+  const draws = [];
   for (const layer of layerManager.layers) {
+    draws.push(null);
     if (!layer.visible) continue;
     // an object layer: its picture where it is at that tick
     if (layer.kind === 'object') {
       const t = tick === null ? layer.time : tick;
       if (!layer.inSpan(t)) continue;
       await layer.ready();
-      ctx.save();
-      ctx.globalAlpha = layer.opacity;
-      ctx.scale(width / layer.docWidth, height / layer.docHeight);
-      layer.drawAt(ctx, t);
-      ctx.restore();
+      draws[draws.length - 1] = to => {
+        to.scale(width / layer.docWidth, height / layer.docHeight);
+        layer.drawAt(to, t);
+      };
       continue;
     }
     // past its last frame a layer shows nothing
@@ -109,11 +111,11 @@ export async function compositeAt(layerManager, tick, ctx, width, height, source
       entry = { frame, src: await readFrameImage(frame) };
       sources.set(layer, entry);
     }
-    if (!entry.src) continue;
-    ctx.globalAlpha = layer.opacity;
     // only the camera area: whatever is drawn outside it falls off the edges
-    drawFrameImage(ctx, entry.src, width, height);
+    if (entry.src) draws[draws.length - 1] = to => drawFrameImage(to, entry.src, width, height);
   }
+  sources.pads ??= new StackPads();
+  paintLayers(ctx, layerManager.layers, draws, sources.pads);
   ctx.globalAlpha = 1;
 }
 
@@ -179,38 +181,41 @@ export async function videoFrameAt(layerManager, tick, ctx, width, height, state
   ctx.clearRect(0, 0, width, height);
   // (state.transparent: no background — only what's drawn)
   if (!state.transparent) layerManager.drawBackgroundOnto(ctx, width, height);
+  const draws = [];
   for (let i = 0; i < layerManager.layers.length; i++) {
     const layer = layerManager.layers[i];
     const f = now[i];
+    draws.push(null);
     if (!f) continue;
     if (layer.kind === 'object') {
       if (!layer.inSpan(tick)) continue;
       await layer.ready();
-      ctx.save();
-      ctx.globalAlpha = layer.opacity;
-      ctx.scale(width / layer.docWidth, height / layer.docHeight);
-      layer.drawAt(ctx, tick);
-      ctx.restore();
+      draws[i] = to => {
+        to.scale(width / layer.docWidth, height / layer.docHeight);
+        layer.drawAt(to, tick);
+      };
       continue;
     }
     const src = await state.sources.get(f);
-    ctx.save();
-    ctx.globalAlpha = layer.opacity;
-    if (src.image) {
-      drawFrameImage(ctx, src.image, width, height);
-    } else {
+    draws[i] = to => {
+      if (src.image) {
+        drawFrameImage(to, src.image, width, height);
+        return;
+      }
       // only the camera: tiles past it fall off the edges
-      ctx.scale(width / layer.pixelWidth, height / layer.pixelHeight);
-      for (const t of src.tiles) ctx.drawImage(t.bitmap, t.tx * TILE, t.ty * TILE);
-    }
-    ctx.restore();
+      to.scale(width / layer.pixelWidth, height / layer.pixelHeight);
+      for (const t of src.tiles) to.drawImage(t.bitmap, t.tx * TILE, t.ty * TILE);
+    };
   }
+  state.pads ??= new StackPads();
+  paintLayers(ctx, layerManager.layers, draws, state.pads);
   return true;
 }
 
 function releaseSources(sources) {
   for (const entry of sources.values()) entry.src?.release();
   sources.clear();
+  sources.pads?.release();
 }
 
 export async function exportCurrentFramePNG(layerManager, { transparent = false } = {}) {
@@ -426,6 +431,7 @@ async function encodeMp4(layerManager, config, { onProgress, uhd }) {
     if (own) own.width = own.height = 0;
     for (const p of state.sources.values()) p.then(releaseSource).catch(() => {});
     state.sources.clear();
+    state.pads?.release();
   }
 }
 

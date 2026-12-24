@@ -80,7 +80,7 @@ export async function recordToDisk(record) {
     if (layer.kind === 'object') {
       const { piece, keys } = layer.object;
       layers.push({
-        kind: 'object', name: layer.name, opacity: layer.opacity, visible: layer.visible, tint: layer.tint ?? null,
+        kind: 'object', name: layer.name, opacity: layer.opacity, visible: layer.visible, tint: layer.tint ?? null, clip: layer.clip, blend: layer.blend,
         object: { piece: { file: await add(piece.blob), w: piece.w, h: piece.h }, keys },
         frames: [],
       });
@@ -108,6 +108,9 @@ export async function recordToDisk(record) {
       visible: layer.visible,
       // shown in this one color on screen (null: its own colors)
       tint: layer.tint ?? null,
+      // tied to the layer under it; 'multiply' (absent: neither)
+      clip: layer.clip,
+      blend: layer.blend,
       encoding: layer.encoding || 'png',
       // saved before layers recorded it: drawn at what backingFor gives
       pixels: layer.pixels ?? { dpr: fallback, tileSize: TILE },
@@ -166,6 +169,8 @@ export async function diskToRecord(json, getFile) {
     opacity: layer.opacity ?? 1,
     visible: layer.visible !== false,
     tint: layer.tint ?? null,
+    clip: layer.clip,
+    blend: layer.blend,
     frames: [],
     object: { piece: { blob: await get(layer.object.piece.file), w: layer.object.piece.w, h: layer.object.piece.h }, keys: layer.object.keys },
   } : {
@@ -173,6 +178,8 @@ export async function diskToRecord(json, getFile) {
     opacity: layer.opacity ?? 1,
     visible: layer.visible !== false,
     tint: layer.tint ?? null,
+    clip: layer.clip,
+    blend: layer.blend,
     encoding: layer.encoding || 'png',
     pixels: layer.pixels,
     start: layer.start ?? 0,

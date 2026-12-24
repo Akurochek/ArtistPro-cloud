@@ -35,6 +35,9 @@ export class Layer {
     // its own color) — the drawing itself keeps its colors, and exports
     // show those. null: its own colors
     this.tint = null;
+    // tied to the layer under it / how it's laid over it (LayerStack.js)
+    this.clip = false;
+    this.blend = 'normal';
     this.encoding = encoding;
 
     const backing = backingFor(cssWidth, cssHeight);
@@ -196,12 +199,14 @@ export class Layer {
   // the layer's frames and look swapped for others, the old ones kept (not
   // let go) and returned — merging layers, and undoing that
   swapState(state) {
-    const old = { frames: this.frames, encoding: this.encoding, opacity: this.opacity, start: this.start, tint: this.tint };
+    const old = { frames: this.frames, encoding: this.encoding, opacity: this.opacity, start: this.start, tint: this.tint, clip: this.clip, blend: this.blend };
     this.frames = state.frames;
     this.encoding = state.encoding;
     this.opacity = state.opacity;
     this.start = state.start;
     this.tint = state.tint;
+    this.clip = state.clip;
+    this.blend = state.blend;
     this.currentFrameIndex = 0;
     this._syncDisplay();
     return old;

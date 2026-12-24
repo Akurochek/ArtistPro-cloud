@@ -3355,3 +3355,38 @@ input.tween-count {
   color: #f2f2f2;
   font-variant-numeric: tabular-nums;
 }
+
+/* a layer tied to the one under it: set in, with a line down to it */
+.layer-row.clipped {
+  margin-left: 14px;
+  box-shadow: -3px 0 0 -1px #4a7dff;
+}
+.layer-note {
+  color: #8fb0ff;
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.layer-choice {
+  display: flex;
+  padding: 3px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.28);
+}
+.layer-choice button {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 38px;
+  padding: 0 4px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: #cfcfcf;
+  font: inherit;
+  font-size: 12px;
+}
+.layer-choice button.active {
+  background: #4a7dff;
+  color: #fff;
+}

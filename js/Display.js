@@ -10,6 +10,7 @@
 import { TILE, setInvalidate, previewSizeNow } from './Frame.js';
 import { perfAdd } from './DebugLog.js';
 import { drawImageCover } from './LayerManager.js';
+import { paintLayers, StackPads } from './LayerStack.js';
 
 // the joined tiles' picture, at most (pixels; 4 bytes each)
 const JOINED_MAX = 4e6;
@@ -44,6 +45,8 @@ export class Display {
     this.joined = document.createElement('canvas');
     this.joined.width = this.joined.height = 1;
     this.jctx = this.joined.getContext('2d');
+
+    this.pads = new StackPads(); // layers tied together (LayerStack.js)
 
     this.pixelRatio = 1;
     this.cssWidth = 0;
@@ -173,7 +176,7 @@ export class Display {
   // playing from previews: the current frame's, else the last one ready
   // (late by a tick rather than blank); nothing past the layer's end or on
   // an empty frame (a gap) — that's meant to be empty, not the last picture
-  _drawLayerPreview(ctx, layer, vis, tint) {
+  _drawLayerPreview(ctx, layer, vis, alpha, tint) {
     const f = layer.currentFrame;
     if (layer.ended || !f || f.isBlank) {
       layer.previewShown = null;
@@ -186,10 +189,10 @@ export class Display {
     const shown = layer.previewShown?.previewReady ? layer.previewShown : null;
     if (!shown) {
       // no preview yet at all: the full frame, if it's still decoded
-      if (layer.shownFrame?.resident) this._drawLayer(ctx, layer, layer.shownFrame, vis, layer.opacity, tint);
+      if (layer.shownFrame?.resident) this._drawLayer(ctx, layer, layer.shownFrame, vis, alpha, tint);
       return;
     }
-    this._paint(ctx, layer.opacity, tint, layer.encoding === 'jpeg', c => this._drawPreview(c, layer, shown, vis));
+    this._paint(ctx, alpha, tint, layer.encoding === 'jpeg', c => this._drawPreview(c, layer, shown, vis));
   }
 
   // tint: draw the frame's shapes in this one color (onion skin)
@@ -201,9 +204,8 @@ export class Display {
 
   // an object layer at its tick — outside its span only while it's the
   // selected layer, faintly (so it can still be picked up and moved)
-  _drawObject(ctx, layer, active, tint) {
-    const alpha = layer.opacity * (layer.ended ? (active ? 0.3 : 0) : 1);
-    if (alpha <= 0) return;
+  _drawObject(ctx, layer, alpha, tint) {
+    if (layer.ended) alpha *= 0.3;
     this._paint(ctx, alpha, tint, false, c => layer.drawAt(c, layer.time));
   }
 
@@ -281,22 +283,28 @@ export class Display {
 
     const vis = this.visibleDocRect();
 
-    for (const layer of lm.layers) {
-      if (!layer.visible || layer.opacity <= 0) continue;
+    // (alpha: what paintLayers set on the canvas it's drawn on)
+    const drawOf = layer => {
+      const tint = lm.tintOf(layer);
       if (layer.kind === 'object') {
-        this._drawObject(ctx, layer, layer === lm.activeLayer, lm.tintOf(layer));
-        continue;
+        if (layer.ended && layer !== lm.activeLayer) return null;
+        return (c, alpha) => this._drawObject(c, layer, alpha, tint);
       }
-      if (previewSizeNow()) {
-        this._drawLayerPreview(ctx, layer, vis, lm.tintOf(layer));
-      } else if (!layer.shownFrame?.resident && layer.previewShown?.preview && !layer.ended) {
+      if (previewSizeNow()) return (c, alpha) => this._drawLayerPreview(c, layer, vis, alpha, tint);
+      if (!layer.shownFrame?.resident && layer.previewShown?.preview && !layer.ended) {
         // just stopped: the full frame still decoding — its last preview meanwhile
         const p = layer.previewShown;
-        this._paint(ctx, layer.opacity, lm.tintOf(layer), layer.encoding === 'jpeg', c => this._drawPreview(c, layer, p, vis));
-      } else {
-        this._drawLayer(ctx, layer, layer.shownFrame, vis, layer.opacity, lm.tintOf(layer));
+        return (c, alpha) => this._paint(c, alpha, tint, layer.encoding === 'jpeg', d => this._drawPreview(d, layer, p, vis));
       }
-    }
+      return (c, alpha) => this._drawLayer(c, layer, layer.shownFrame, vis, alpha, tint);
+    };
+    paintLayers(ctx, lm.layers, lm.layers.map(layer => {
+      const draw = drawOf(layer);
+      return draw && (c => {
+        this.applyDocTransform(c);
+        draw(c, c.globalAlpha);
+      });
+    }), this.pads);
 
     // onion skin: the selected layer's neighbouring frames only (with
     // every layer's, other layers looked see-through over each other) —
