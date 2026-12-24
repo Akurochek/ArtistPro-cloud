@@ -2842,7 +2842,13 @@ export async function startEditor(choice) {
     openBackgroundDialog({ layerManager, onChange: () => { showLayerOpacity(); scheduleSave(); } });
   });
 
+  const importModal = document.getElementById('importModal');
+  const closeImport = () => importModal.classList.remove('open');
+  document.getElementById('importBtn').addEventListener('click', () => importModal.classList.add('open'));
+  document.getElementById('importCancelBtn').addEventListener('click', closeImport);
+
   importVideoBtn.addEventListener('click', () => {
+    closeImport();
     videoFileInput.value = '';
     videoFileInput.click();
   });
@@ -3003,6 +3009,7 @@ export async function startEditor(choice) {
   });
 
   importImageBtn.addEventListener('click', () => {
+    closeImport();
     imageFileInput.value = '';
     imageFileInput.click();
   });

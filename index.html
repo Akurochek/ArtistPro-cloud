@@ -65,6 +65,7 @@
     <!-- what's used now and then: under "⋯", with words -->
     <div id="moreMenu" class="more-menu">
       <button data-icon="share" id="exportBtn" class="menu-item"><span>Экспорт</span></button>
+      <button data-icon="import" id="importBtn" class="menu-item"><span>Импорт</span></button>
       <button data-icon="save" id="saveBtn" class="menu-item"><span>Сохранить</span></button>
       <button data-icon="scan" id="fitViewBtn" class="menu-item"><span>Вписать холст</span></button>
       <button data-icon="brush-cleaning" id="clearBtn" class="menu-item"><span>Очистить слой</span></button>
@@ -206,8 +207,6 @@
           <h2>Ещё</h2>
         </header>
         <button id="layersSelectBtn" class="lp-row"><span>Выбрать несколько</span></button>
-        <button id="importImageBtn" data-native-tap class="lp-row"><span>Вставить картинку</span></button>
-        <button id="importVideoBtn" data-native-tap class="lp-row"><span>Слой из видео</span></button>
         <button id="guidesToggleBtn" class="lp-row lp-check active"><span>Границы для заливки</span></button>
         <button id="layerColorsBtn" class="lp-row lp-check"><span>Подкраска слоёв</span></button>
       </section>
@@ -315,6 +314,17 @@
       </div>
       <input type="file" id="bgImageFileInput" accept="image/*" style="display:none">
       <button id="bgDoneBtn" class="primary-btn">Готово</button>
+    </div>
+  </div>
+
+  <div id="importModal" class="modal-overlay">
+    <div class="modal-box">
+      <h2>Импорт</h2>
+      <div class="presets">
+        <button data-icon="video" id="importVideoBtn" data-native-tap class="preset-btn export-choice-btn">Видео — кадрами</button>
+        <button data-icon="image-plus" id="importImageBtn" data-native-tap class="preset-btn export-choice-btn">Картинка</button>
+      </div>
+      <button id="importCancelBtn" class="secondary-btn">Отмена</button>
     </div>
   </div>
 
