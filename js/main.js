@@ -8,6 +8,7 @@ import { mergeDown } from './MergeLayers.js';
 import { LayerManager, drawImageCover } from './LayerManager.js';
 import { History, snapshotProject, sameProject } from './History.js';
 import { StrokeRenderer } from './Stroke.js';
+import { SoftStroke } from './SoftStroke.js';
 import { LayersPanel } from './LayersPanel.js';
 import { ViewTransform } from './ViewTransform.js';
 import { centroid, distance, angle } from './GestureMath.js';
@@ -61,6 +62,10 @@ const layerOpacityUpBtn = document.getElementById('layerOpacityUpBtn');
 const sizeDownBtn = document.getElementById('sizeDownBtn');
 const sizeUpBtn = document.getElementById('sizeUpBtn');
 const brushSizeRow = document.getElementById('brushSizeRow');
+const brushKindRow = document.getElementById('brushKindRow');
+const kindHardBtn = document.getElementById('kindHardBtn');
+const kindSoftBtn = document.getElementById('kindSoftBtn');
+const softStrengthBtn = document.getElementById('softStrengthBtn');
 const sizeLabel = document.getElementById('sizeLabel');
 const clearBtn = document.getElementById('clearBtn');
 const selectionBarEl = document.getElementById('selectionBar');
@@ -628,8 +633,22 @@ export async function startEditor(choice) {
   const validSize = v => (Number.isFinite(v) && v > 0 ? v : null);
   let color = /^#[0-9a-f]{6}$/i.test(savedBrush.color) ? savedBrush.color : '#111111';
   // brush and eraser each keep their own size; the slider edits the one in use
-  const toolSizes = { brush: validSize(savedBrush.brush) ?? 8, eraser: validSize(savedBrush.eraser) ?? 30, liquify: validSize(savedBrush.liquify) ?? 120 };
-  let size = toolSizes.brush;
+  // (and so do their soft kinds, js/SoftStroke.js)
+  const toolSizes = {
+    brush: validSize(savedBrush.brush) ?? 8,
+    eraser: validSize(savedBrush.eraser) ?? 30,
+    brushSoft: validSize(savedBrush.brushSoft) ?? 120,
+    eraserSoft: validSize(savedBrush.eraserSoft) ?? 120,
+    liquify: validSize(savedBrush.liquify) ?? 120,
+  };
+  // hard or soft, for each of the two; how much one soft pass covers
+  const softOn = { brush: Boolean(savedBrush.soft?.brush), eraser: Boolean(savedBrush.soft?.eraser) };
+  const SOFT_STRENGTHS = [0.1, 0.25, 0.5, 1];
+  const validStrength = v => (SOFT_STRENGTHS.includes(v) ? v : 0.25);
+  const softStrength = { brush: validStrength(savedBrush.strength?.brush), eraser: validStrength(savedBrush.strength?.eraser) };
+  const isSoft = () => (tool === 'brush' || tool === 'eraser') && softOn[tool];
+  let sizeKey = softOn.brush ? 'brushSoft' : 'brush'; // whose size `size` is
+  let size = toolSizes[sizeKey];
   let strokeRenderer = null;
 
   const activePointers = new Map();
@@ -1452,7 +1471,23 @@ export async function startEditor(choice) {
     const erase = tool === 'eraser';
     const strokeColor = color;
     const od = { obj, id: e.pointerId, before: pieceSnapshot(obj), toLocal, scale: pose.scale, ox: 0, oy: 0 };
-    od.renderer = new StrokeRenderer((box, draw) => {
+    const k0 = obj.piece.canvas.width / obj.piece.w;
+    od.renderer = isSoft() ? new SoftStroke({
+      scale: k0,
+      step: 3 / (view.scale * pose.scale),
+      strength: softStrength[tool],
+      rgb: hexToRgba(strokeColor).slice(0, 3),
+      paint: (rect, mask) => {
+        if (!erase) growPiece(obj, od, { x0: rect.x / k0, y0: rect.y / k0, x1: (rect.x + rect.w) / k0, y1: (rect.y + rect.h) / k0 });
+        const dx = Math.round(od.ox * k0);
+        const dy = Math.round(od.oy * k0);
+        const ctx = obj.piece.canvas.getContext('2d');
+        ctx.save();
+        paintSoft(ctx, rect.x + dx, rect.y + dy, rect.w, rect.h, mask, erase, od.before.canvas, dx, dy);
+        ctx.restore();
+        display.invalidate();
+      },
+    }) : new StrokeRenderer((box, draw) => {
       if (!erase) growPiece(obj, od, box);
       const p = obj.piece;
       const k = p.canvas.width / p.w;
@@ -1495,7 +1530,8 @@ export async function startEditor(choice) {
 
   // a second finger: it was a zoom — the picture as it was
   function abortObjectDraw() {
-    const { obj, before } = objDraw;
+    const { obj, before, renderer } = objDraw;
+    renderer.cancel?.();
     objDraw = null;
     updateHoverRing();
     Object.assign(obj.piece, { canvas: before.canvas, w: before.w, h: before.h });
@@ -2164,6 +2200,19 @@ export async function startEditor(choice) {
     return { x: x0, y: y0, w: Math.ceil((b.x1 + margin) * dpr) - x0, h: Math.ceil((b.y1 + margin) * dpr) - y0 };
   }
 
+  // a soft stroke's piece at x, y (pixels): what was there before the
+  // stroke (its canvas, x and y moved by dx, dy there) and the mask over it
+  function paintSoft(ctx, x, y, w, h, mask, erase, was, dx = 0, dy = 0) {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.beginPath();
+    ctx.rect(x, y, w, h);
+    ctx.clip();
+    ctx.clearRect(x, y, w, h);
+    if (was) ctx.drawImage(was, dx, dy);
+    ctx.globalCompositeOperation = erase ? 'destination-out' : 'source-over';
+    ctx.drawImage(mask, 0, 0, w, h, x, y, w, h);
+  }
+
   function beginDraw(e) {
     const layer = layerManager.activeLayer;
     if (!layer) return;
@@ -2183,7 +2232,19 @@ export async function startEditor(choice) {
     // as they were before it — the undo copies), so its pieces' soft
     // edges don't add up at the joins
     const before = history.pendingTiles;
-    strokeRenderer = new StrokeRenderer((box, draw) => {
+    strokeRenderer = !guide && isSoft() ? new SoftStroke({
+      scale: layer.dpr || 1,
+      step: 3 / view.scale,
+      strength: softStrength[tool],
+      rgb: hexToRgba(strokeColor).slice(0, 3),
+      paint: (rect, mask) => {
+        history.touch(rect);
+        frame.drawWith(rect, (ctx, ox, oy) => {
+          const snap = before.get(`${ox / TILE},${oy / TILE}`);
+          paintSoft(ctx, rect.x - ox, rect.y - oy, rect.w, rect.h, mask, erase, snap?.canvas);
+        }, { create: !erase });
+      },
+    }) : new StrokeRenderer((box, draw) => {
       const rect = dirtyPx(layer, box, 1);
       history.touch(rect);
       frame.drawWith(rect, (ctx, ox, oy) => {
@@ -2210,9 +2271,11 @@ export async function startEditor(choice) {
         draw(ctx);
       }, { create: !erase });
     });
-    strokeRenderer.whole = Boolean(before);
-    strokeRenderer.unit = 1 / view.scale;
-    strokeRenderer.fixedWidth = guide ? strokeSize : null;
+    if (strokeRenderer instanceof StrokeRenderer) {
+      strokeRenderer.whole = Boolean(before);
+      strokeRenderer.unit = 1 / view.scale;
+      strokeRenderer.fixedWidth = guide ? strokeSize : null;
+    }
     strokeRenderer.begin(docPointFromEvent(e), strokeSize);
     trackDrawRing(e);
     strokeStats = { t0: performance.now(), moves: 0, sum: 0, max: 0 };
@@ -2225,7 +2288,8 @@ export async function startEditor(choice) {
 
   function abortDraw() {
     updateHoverRing();
-    strokeRenderer?.end();
+    if (strokeRenderer?.cancel) strokeRenderer.cancel();
+    else strokeRenderer?.end();
     strokeRenderer = null;
     drawPointerId = null;
     history.discardPending();
@@ -2498,7 +2562,7 @@ export async function startEditor(choice) {
   function showToolButton() {
     toolBrushBtn.classList.toggle('active', tool === 'brush');
     toolEraserBtn.classList.toggle('active', tool === 'eraser');
-    setIcon(toolBtn, TOOL_ICONS[tool] || 'pencil');
+    setIcon(toolBtn, tool === 'brush' && softOn.brush ? 'spray-can' : TOOL_ICONS[tool] || 'pencil');
     toolBtn.title = 'Инструменты: сейчас ' + (TOOL_NAMES[tool] || '').toLowerCase();
   }
 
@@ -2507,20 +2571,16 @@ export async function startEditor(choice) {
     // leaving the line tool: the line placed so far is drawn, not lost
     if (tool === 'poly' && next !== 'poly') commitPoly();
     if (next !== 'poly') polyPoints = [];
-    const prev = tool;
     tool = next;
     updateHoverRing();
     // one button for brush and eraser. Its icon is what a tap switches TO:
     // the eraser while drawing, the pencil while erasing, and from fill /
     // lasso whichever of the two was used last.
-    const switched = (tool === 'brush' || tool === 'eraser') && tool !== drawTool;
     if (tool === 'brush' || tool === 'eraser') drawTool = tool;
     const target = tool === 'brush' ? 'eraser' : tool === 'eraser' ? 'brush' : drawTool;
     brushBtn.title = target === 'eraser' ? 'Переключить на ластик' : 'Переключить на кисть';
     // the liquify circle keeps its own size
-    if (tool === 'liquify' && prev !== 'liquify') setSize(toolSizes.liquify);
-    else if (prev === 'liquify' && tool !== 'liquify') setSize(toolSizes[drawTool]);
-    else if (switched) setSize(toolSizes[drawTool]);
+    syncSizeKey();
     fillBtn.classList.toggle('active', tool === 'fill');
     showToolButton();
     lassoBtn.classList.toggle('active', tool === 'lasso');
@@ -2531,10 +2591,44 @@ export async function startEditor(choice) {
       : 'Границы для заливки';
     // the size row: only for what draws a line
     brushSizeRow.classList.toggle('hidden', !(tool === 'brush' || tool === 'eraser' || tool === 'poly' || tool === 'liquify'));
+    updateBrushKind();
     updatePolyBar();
     updateLiquifyBar();
     updateObjectBar();
     drawSelectionOutline();
+  }
+
+  // the size in use: each kind of brush / eraser keeps its own (the line
+  // by points is always hard)
+  function syncSizeKey() {
+    if (!['brush', 'eraser', 'poly', 'liquify'].includes(tool)) return; // no size of its own
+    const key = tool === 'liquify' ? 'liquify' : isSoft() ? drawTool + 'Soft' : drawTool;
+    if (key === sizeKey) return;
+    sizeKey = key;
+    setSize(toolSizes[key]);
+  }
+
+  // hard / soft, and how strong the soft one is
+  function updateBrushKind() {
+    const on = tool === 'brush' || tool === 'eraser';
+    brushKindRow.classList.toggle('hidden', !on);
+    if (!on) return;
+    const soft = softOn[tool];
+    kindHardBtn.classList.toggle('active', !soft);
+    kindSoftBtn.classList.toggle('active', soft);
+    kindHardBtn.setAttribute('aria-pressed', String(!soft));
+    kindSoftBtn.setAttribute('aria-pressed', String(soft));
+    softStrengthBtn.classList.toggle('hidden', !soft);
+    softStrengthBtn.textContent = `Сила ${Math.round(softStrength[tool] * 100)}%`;
+  }
+
+  function setSoft(soft) {
+    if (tool !== 'brush' && tool !== 'eraser') return;
+    softOn[tool] = soft;
+    syncSizeKey();
+    showToolButton();
+    updateBrushKind();
+    rememberBrush();
   }
 
   let playStats = null;
@@ -2871,6 +2965,15 @@ export async function startEditor(choice) {
   });
   fillBtn.addEventListener('click', () => setTool('fill'));
   showToolButton();
+  updateBrushKind();
+  kindHardBtn.addEventListener('click', () => setSoft(false));
+  kindSoftBtn.addEventListener('click', () => setSoft(true));
+  softStrengthBtn.addEventListener('click', () => {
+    const i = SOFT_STRENGTHS.indexOf(softStrength[tool]);
+    softStrength[tool] = SOFT_STRENGTHS[(i + 1) % SOFT_STRENGTHS.length];
+    updateBrushKind();
+    rememberBrush();
+  });
   toolBrushBtn.addEventListener('click', () => setTool('brush'));
   toolEraserBtn.addEventListener('click', () => setTool('eraser'));
   // the tools: open under their button; picking one (or a touch elsewhere) closes them
@@ -2993,7 +3096,7 @@ export async function startEditor(choice) {
 
   function rememberBrush() {
     try {
-      localStorage.setItem(BRUSH_KEY, JSON.stringify({ brush: toolSizes.brush, eraser: toolSizes.eraser, liquify: toolSizes.liquify, color }));
+      localStorage.setItem(BRUSH_KEY, JSON.stringify({ ...toolSizes, soft: softOn, strength: softStrength, color }));
     } catch {
       // not remembered — still applies now
     }
@@ -3010,7 +3113,7 @@ export async function startEditor(choice) {
 
   function setSize(next) {
     size = Math.max(SIZE_MIN, Math.min(SIZE_MAX, Math.round(next)));
-    toolSizes[tool === 'liquify' ? 'liquify' : drawTool] = size;
+    toolSizes[sizeKey] = size;
     showSize();
     rememberBrush();
     flashBrushRing();

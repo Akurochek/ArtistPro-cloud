@@ -185,6 +185,14 @@
     </aside>
 
     <footer id="timelineBar">
+      <!-- the brush / eraser: hard or soft, and how strong the soft one is -->
+      <div id="brushKindRow" class="brush-kind-row">
+        <div class="kind-switch" role="group" aria-label="Край">
+          <button id="kindHardBtn">Чёткая</button>
+          <button id="kindSoftBtn">Мягкая</button>
+        </div>
+        <button id="softStrengthBtn" class="kind-strength" title="Сила одного прохода (нажмите — сменить)">Сила 25%</button>
+      </div>
       <!-- the brush size, right above the frames -->
       <div id="brushSizeRow" class="brush-size-row">
         <span id="sizeLabel">8</span>
