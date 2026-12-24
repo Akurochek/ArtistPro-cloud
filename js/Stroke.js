@@ -54,6 +54,61 @@ function smoothed(raw, i, unit) {
   return out;
 }
 
+// A fast stroke has few samples (one every 30 px or so) and they're a pixel
+// or two off: the screen holds x still while the finger goes round the side
+// of a curve, then lets it jump — drawn through, that's a dent and a corner.
+// So each one is moved onto a curve (a parabola along the path) fitted
+// through it and its neighbours, 2 then 3 on each side, as long as they all
+// keep near it: real corners and small shapes don't, and stay.
+const ROUND_REACH = 3;
+const ROUND_GOOD = 1.2; // off the curve (rms, screen px): taken whole
+const ROUND_BAD = 2.2; // not at all
+
+// pts[i] (smoothed) rounded; raw: for how far along the path they are
+function rounded(pts, raw, i, unit) {
+  const n = pts.length;
+  const c = pts[i];
+  if (i === 0 || i === n - 1) return c; // the ends stay under the finger
+  let out = c;
+  for (let h = 2; h <= ROUND_REACH; h++) {
+    const a = Math.max(0, i - h);
+    const b = Math.min(n - 1, i + h);
+    if (b - a < 4) continue; // (four go through nearly any curve)
+    const at = raw[i].s;
+    const width = Math.max(at - raw[a].s, raw[b].s - at) * 1.15;
+    // weighted least squares: x and y as 1, d, d²
+    let m0 = 0, m1 = 0, m2 = 0, m3 = 0, m4 = 0;
+    let x0 = 0, x1 = 0, x2 = 0, y0 = 0, y1 = 0, y2 = 0, xx = 0, yy = 0;
+    for (let j = a; j <= b; j++) {
+      const d = (raw[j].s - at) / width;
+      const w = (1 - d * d) ** 2;
+      const x = pts[j].x - c.x;
+      const y = pts[j].y - c.y;
+      m0 += w; m1 += w * d; m2 += w * d * d; m3 += w * d ** 3; m4 += w * d ** 4;
+      x0 += w * x; x1 += w * d * x; x2 += w * d * d * x; xx += w * x * x;
+      y0 += w * y; y1 += w * d * y; y2 += w * d * d * y; yy += w * y * y;
+    }
+    const A = m2 * m4 - m3 * m3;
+    const B = m2 * m3 - m1 * m4;
+    const C = m1 * m3 - m2 * m2;
+    const D = m0 * m4 - m2 * m2;
+    const E = m1 * m2 - m0 * m3;
+    const F = m0 * m2 - m1 * m1;
+    const det = m0 * A + m1 * B + m2 * C;
+    if (det < 1e-9) break;
+    const px = (A * x0 + B * x1 + C * x2) / det;
+    const py = (A * y0 + B * y1 + C * y2) / det;
+    const off = xx - px * x0 - ((B * x0 + D * x1 + E * x2) * x1 + (C * x0 + E * x1 + F * x2) * x2) / det
+      + yy - py * y0 - ((B * y0 + D * y1 + E * y2) * y1 + (C * y0 + E * y1 + F * y2) * y2) / det;
+    const rms = Math.sqrt(Math.max(0, off) / m0) / unit;
+    const take = Math.max(0, Math.min(1, (ROUND_BAD - rms) / (ROUND_BAD - ROUND_GOOD)));
+    if (!take) break;
+    out = { x: out.x + (c.x + px - out.x) * take, y: out.y + (c.y + py - out.y) * take, pressure: c.pressure };
+    if (take < 1) break;
+  }
+  return out;
+}
+
 // reflection of `b` through `a` — stands in for the missing neighbour
 // before the first / after the last sample when there are only two
 const reflect = (a, b) => ({ x: 2 * a.x - b.x, y: 2 * a.y - b.y, pressure: a.pressure });
@@ -193,7 +248,9 @@ export class StrokeRenderer {
     this.unit = unit; // a screen pixel in the stroke's units
     this.whole = whole;
     this.raw = []; // as they came
-    this.points = []; // smoothed
+    this.smooth = []; // smoothed
+    this.points = []; // and rounded: the line goes through these
+    this.smoothSettled = 0; // smooth ones before this are final
     this.settled = 0; // points before this one are final
     this.segs = [];
     this.baseWidth = 1;
@@ -239,6 +296,8 @@ export class StrokeRenderer {
 
   begin(point, baseWidth) {
     this.points = [point];
+    this.smooth = [point];
+    this.smoothSettled = 0;
     this.raw = [{ ...point, s: 0 }];
     this.settled = 0;
     this.baseWidth = baseWidth;
@@ -273,14 +332,16 @@ export class StrokeRenderer {
 
   // smooths the samples that can still move and draws what's new
   _update(ended) {
-    const { raw, points } = this;
+    const { raw, smooth, points } = this;
     const n = raw.length;
     if (n < 2) return;
     const from = this.settled;
     // (what's drawn piece by piece starts at the dot already there)
-    for (let i = from; i < n; i++) points[i] = i === 0 && !this.whole ? raw[0] : smoothed(raw, i, this.unit);
+    for (let i = this.smoothSettled; i < n; i++) smooth[i] = i === 0 && !this.whole ? raw[0] : smoothed(raw, i, this.unit);
+    for (let i = from; i < n; i++) points[i] = rounded(smooth, raw, i, this.unit);
     const end = raw[n - 1].s - SETTLED * this.unit;
-    while (this.settled < n && (ended || raw[this.settled].s < end)) this.settled++;
+    while (this.smoothSettled < n && (ended || raw[this.smoothSettled].s < end)) this.smoothSettled++;
+    this.settled = ended ? n : Math.max(from, this.smoothSettled - ROUND_REACH);
     if (!this.whole) {
       // only pieces whose four samples are final
       const upTo = ended ? n - 1 : this.settled - 2;
@@ -336,6 +397,7 @@ export class StrokeRenderer {
   end() {
     if (!this.whole) this._update(true);
     this.raw = [];
+    this.smooth = [];
     this.points = [];
   }
 }
