@@ -11,6 +11,8 @@ import { TILE, setInvalidate, previewSizeNow } from './Frame.js';
 import { perfAdd } from './DebugLog.js';
 import { drawImageCover } from './LayerManager.js';
 
+// the joined tiles' picture, at most (pixels; 4 bytes each)
+const JOINED_MAX = 4e6;
 const OUTSIDE_VEIL = 'rgba(20, 20, 20, 0.45)';
 // onion skin: the previous frame in blue, the next one in red — each drawn
 // as a flat tint of its shapes, so it reads as a guide, not as artwork
@@ -36,10 +38,12 @@ export class Display {
     wrap.insertBefore(this.canvas, wrap.firstChild);
     this.ctx = this.canvas.getContext('2d');
     // a translucent layer is drawn here first, then blended at its opacity
-    // (drawn tile by tile straight onto the picture, the slight overlap
-    // that hides the seams between tiles would show as lines)
     this.scratch = document.createElement('canvas');
     this.sctx = this.scratch.getContext('2d');
+    // a frame's visible tiles put together (_drawTiles)
+    this.joined = document.createElement('canvas');
+    this.joined.width = this.joined.height = 1;
+    this.jctx = this.joined.getContext('2d');
 
     this.pixelRatio = 1;
     this.cssWidth = 0;
@@ -99,52 +103,71 @@ export class Display {
     return { x0, y0, x1, y1 };
   }
 
-  // One tile exactly in its place (stretched to overlap the next one, its
-  // far edge moved and lines had a small step at every tile border). Its
-  // edges are soft when drawn scaled, so between two tiles a hairline of
-  // paper would show: the last row / column of pixels goes on under the
-  // next tile for most of a screen pixel. at(tx, ty): is there a tile
-  _drawTile(ctx, t, size, at) {
-    const c = t.canvas;
-    const x = t.tx * size;
-    const y = t.ty * size;
-    ctx.drawImage(c, x, y, size, size);
-    const pad = 0.75 / (this.view.scale * this.pixelRatio);
-    const px = size / c.width;
-    const py = size / c.height;
-    if (at(t.tx + 1, t.ty)) ctx.drawImage(c, c.width - 1, 0, 1, c.height, x + size - px, y, px + pad, size);
-    if (at(t.tx, t.ty + 1)) ctx.drawImage(c, 0, c.height - 1, c.width, 1, x, y + size - py, size, py + pad);
+  // Tiles, as one picture. Drawn scaled one by one their edges never quite
+  // meet: a hairline of paper between two, or (overlapped to hide it) a
+  // small step in every line that crosses. So the part on screen is first
+  // put together pixel for pixel, and that is drawn scaled, once.
+  // tiles: [{ tx, ty, canvas }], all of one size
+  _drawTiles(ctx, tiles, dpr, vis) {
+    if (!tiles.length) return;
+    const size = TILE / dpr;
+    if (tiles.length === 1) {
+      const t = tiles[0];
+      ctx.drawImage(t.canvas, t.tx * size, t.ty * size, size, size);
+      return;
+    }
+    let tx0 = Infinity, ty0 = Infinity, tx1 = -Infinity, ty1 = -Infinity;
+    for (const t of tiles) {
+      tx0 = Math.min(tx0, t.tx); ty0 = Math.min(ty0, t.ty);
+      tx1 = Math.max(tx1, t.tx + 1); ty1 = Math.max(ty1, t.ty + 1);
+    }
+    // n: a tile's pixels in the joined picture — halved (still whole
+    // pixels) while a far zoomed-out view would need too big a one
+    let n = tiles[0].canvas.width;
+    let x0, y0, w, h;
+    for (;;) {
+      const k = n / size;
+      // (a few pixels past the screen, so its edge isn't seen)
+      x0 = Math.max(tx0 * n, Math.floor(vis.x0 * k) - 3);
+      y0 = Math.max(ty0 * n, Math.floor(vis.y0 * k) - 3);
+      w = Math.min(tx1 * n, Math.ceil(vis.x1 * k) + 3) - x0;
+      h = Math.min(ty1 * n, Math.ceil(vis.y1 * k) + 3) - y0;
+      if (w <= 0 || h <= 0) return;
+      if (w * h <= JOINED_MAX || n <= 8) break;
+      n /= 2;
+    }
+    const j = this.joined;
+    if (j.width < w || j.height < h) {
+      j.width = Math.max(j.width, w);
+      j.height = Math.max(j.height, h);
+    }
+    const g = this.jctx;
+    g.clearRect(0, 0, w, h);
+    for (const t of tiles) g.drawImage(t.canvas, t.tx * n - x0, t.ty * n - y0, n, n);
+    const u = size / n;
+    ctx.drawImage(j, 0, 0, w, h, x0 * u, y0 * u, w * u, h * u);
   }
 
-  // a frame's tiles inside the visible box (document units vis)
+  // those of the tiles inside the visible box (document units vis)
+  _visibleTiles(tiles, dpr, vis) {
+    const t0x = Math.floor((vis.x0 * dpr) / TILE);
+    const t0y = Math.floor((vis.y0 * dpr) / TILE);
+    const t1x = Math.floor((vis.x1 * dpr) / TILE);
+    const t1y = Math.floor((vis.y1 * dpr) / TILE);
+    const out = [];
+    for (const t of tiles) {
+      if (t.canvas?.width && t.tx >= t0x && t.tx <= t1x && t.ty >= t0y && t.ty <= t1y) out.push(t);
+    }
+    return out;
+  }
+
   _drawFrame(ctx, layer, frame, vis) {
-    const dpr = layer.dpr;
-    const t0x = Math.floor((vis.x0 * dpr) / TILE);
-    const t0y = Math.floor((vis.y0 * dpr) / TILE);
-    const t1x = Math.floor((vis.x1 * dpr) / TILE);
-    const t1y = Math.floor((vis.y1 * dpr) / TILE);
-    const size = TILE / dpr;
-    const at = (x, y) => frame.tiles.get(`${x},${y}`)?.canvas;
-    for (const t of frame.tiles.values()) {
-      if (!t.canvas || t.tx < t0x || t.tx > t1x || t.ty < t0y || t.ty > t1y) continue;
-      this._drawTile(ctx, t, size, at);
-    }
+    this._drawTiles(ctx, this._visibleTiles(frame.tiles.values(), layer.dpr, vis), layer.dpr, vis);
   }
 
-  // a frame's previews (playing) inside the visible box — each a whole tile
+  // a frame's previews (playing) — each a whole tile, smaller
   _drawPreview(ctx, layer, frame, vis) {
-    const dpr = layer.dpr;
-    const t0x = Math.floor((vis.x0 * dpr) / TILE);
-    const t0y = Math.floor((vis.y0 * dpr) / TILE);
-    const t1x = Math.floor((vis.x1 * dpr) / TILE);
-    const t1y = Math.floor((vis.y1 * dpr) / TILE);
-    const size = TILE / dpr;
-    const there = new Set(frame.preview.tiles.filter(t => t.canvas.width).map(t => `${t.tx},${t.ty}`));
-    const at = (x, y) => there.has(`${x},${y}`);
-    for (const t of frame.preview.tiles) {
-      if (!t.canvas.width || t.tx < t0x || t.tx > t1x || t.ty < t0y || t.ty > t1y) continue;
-      this._drawTile(ctx, t, size, at);
-    }
+    this._drawTiles(ctx, this._visibleTiles(frame.preview.tiles, layer.dpr, vis), layer.dpr, vis);
   }
 
   // playing from previews: the current frame's, else the last one ready
