@@ -38,10 +38,6 @@ const layersListEl = document.getElementById('layersList');
 const layersToggleBtn = document.getElementById('layersToggleBtn');
 const addLayerBtn = document.getElementById('addLayerBtn');
 const bgButton = document.getElementById('bgButton');
-const importVideoBtn = document.getElementById('importVideoBtn');
-const videoFileInput = document.getElementById('videoFileInput');
-const importImageBtn = document.getElementById('importImageBtn');
-const imageFileInput = document.getElementById('imageFileInput');
 const fitViewBtn = document.getElementById('fitViewBtn');
 const undoBtn = document.getElementById('undoBtn');
 const redoBtn = document.getElementById('redoBtn');
@@ -2842,15 +2838,19 @@ export async function startEditor(choice) {
     openBackgroundDialog({ layerManager, onChange: () => { showLayerOpacity(); scheduleSave(); } });
   });
 
-  const importModal = document.getElementById('importModal');
-  const closeImport = () => importModal.classList.remove('open');
-  document.getElementById('importBtn').addEventListener('click', () => importModal.classList.add('open'));
-  document.getElementById('importCancelBtn').addEventListener('click', closeImport);
-
-  importVideoBtn.addEventListener('click', () => {
-    closeImport();
-    videoFileInput.value = '';
-    videoFileInput.click();
+  // a picture or a video: the phone's own chooser offers both, the file
+  // says which it is
+  const importFileInput = document.getElementById('importFileInput');
+  document.getElementById('importBtn').addEventListener('click', () => {
+    importFileInput.value = '';
+    importFileInput.click();
+  });
+  importFileInput.addEventListener('change', () => {
+    const file = importFileInput.files?.[0];
+    if (!file) return;
+    const video = file.type ? file.type.startsWith('video/') : /\.(mov|mp4|m4v|webm|mkv|avi|3gp)$/i.test(file.name);
+    if (video) importVideoFile(file);
+    else importImageFile(file);
   });
 
   // video → a new JPEG-encoded layer under everything else, one frame per
@@ -3002,22 +3002,6 @@ export async function startEditor(choice) {
     timeline.render();
     scheduleSave();
   }
-
-  videoFileInput.addEventListener('change', () => {
-    const file = videoFileInput.files?.[0];
-    if (file) importVideoFile(file);
-  });
-
-  importImageBtn.addEventListener('click', () => {
-    closeImport();
-    imageFileInput.value = '';
-    imageFileInput.click();
-  });
-
-  imageFileInput.addEventListener('change', () => {
-    const file = imageFileInput.files?.[0];
-    if (file) importImageFile(file);
-  });
 
   fitViewBtn.addEventListener('click', fitView);
 
