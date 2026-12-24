@@ -34,6 +34,14 @@ function strBytes(s) {
   return new TextEncoder().encode(s);
 }
 
+// a whole table of numbers as bytes (an hour has 86 400 frames: too many to
+// hand over as separate arguments)
+function u32list(numbers) {
+  const v = new DataView(new ArrayBuffer(numbers.length * 4));
+  numbers.forEach((n, i) => v.setUint32(i * 4, n));
+  return new Uint8Array(v.buffer);
+}
+
 function concatBytes(parts) {
   let total = 0;
   for (const p of parts) total += p.length;
@@ -194,9 +202,9 @@ function sttsBox(sampleCount, sampleDelta) {
 function stscBox(chunks) {
   const runs = [];
   chunks.forEach((c, i) => {
-    if (!i || chunks[i - 1].count !== c.count) runs.push(u32be(i + 1), u32be(c.count), u32be(1));
+    if (!i || chunks[i - 1].count !== c.count) runs.push(i + 1, c.count, 1);
   });
-  return box('stsc', u32be(0), u32be(runs.length / 3), ...runs);
+  return box('stsc', u32be(0), u32be(runs.length / 3), u32list(runs));
 }
 
 // which samples are keyframes (1-based). Without it every frame counts as
@@ -209,13 +217,11 @@ function stssBox(keyIndices) {
 }
 
 function stszBox(sizes) {
-  const parts = [u32be(0), u32be(0), u32be(sizes.length)];
-  for (const s of sizes) parts.push(u32be(s));
-  return box('stsz', ...parts);
+  return box('stsz', u32be(0), u32be(0), u32be(sizes.length), u32list(sizes));
 }
 
 function stcoBox(chunks) {
-  return box('stco', u32be(0), u32be(chunks.length), ...chunks.map(c => u32be(c.offset)));
+  return box('stco', u32be(0), u32be(chunks.length), u32list(chunks.map(c => c.offset)));
 }
 
 // ---- the sound track ----

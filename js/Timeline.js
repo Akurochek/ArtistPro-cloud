@@ -1007,7 +1007,7 @@ export class Timeline {
       const draggedSet = new Set(dragged);
       const firstDragged = dragged.reduce((a, f) => (starts.get(f).t < starts.get(a).t ? f : a));
       const blockStart = starts.get(firstDragged).t;
-      const blockTicks = Math.max(...dragged.map(f => starts.get(f).t + f.duration)) - blockStart;
+      const blockTicks = dragged.reduce((m, f) => Math.max(m, starts.get(f).t + f.duration), 0) - blockStart;
       // which tick of the frame the finger holds — it lands with that tick
       // under the finger
       const grab = Math.floor((startX - cell.getBoundingClientRect().left) / px);
