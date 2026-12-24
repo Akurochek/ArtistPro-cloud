@@ -60,6 +60,13 @@ html, body {
   color: #999;
 }
 
+.home-version a {
+  display: inline-block;
+  padding: 10px 0;
+  color: #7fa6ff;
+  text-decoration: none;
+}
+
 /* under the projects */
 .preset-btn.backup-all-btn {
   flex: 0 0 auto;

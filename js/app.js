@@ -43,7 +43,25 @@ appVersion().then(async version => {
     const sw = await fetch('sw.js', { cache: 'no-store' }).then(r => r.text()).catch(() => '');
     version = sw.match(/CACHE_NAME = .*(v\d+)/)?.[1] ?? '';
   }
-  document.getElementById('homeVersion').textContent = version;
+  const el = document.getElementById('homeVersion');
+  el.textContent = version;
+  // A newer one on the server: normally it arrives by itself in a few
+  // seconds (index.html). When the browser's update is stuck it never does —
+  // so there's a button for it
+  if (!navigator.serviceWorker?.controller) return;
+  const num = v => Number(String(v).match(/v(\d+)/)?.[1] ?? 0);
+  const look = async () => {
+    const sw = await fetch('sw.js', { cache: 'no-store' }).then(r => (r.ok ? r.text() : '')).catch(() => '');
+    const latest = sw.match(/CACHE_NAME = .*(v\d+)/)?.[1];
+    if (num(latest) <= num(version) || el.querySelector('a')) return;
+    dlog('newer', { version, latest });
+    const a = document.createElement('a');
+    a.href = 'update.html';
+    a.textContent = `Обновить до ${latest}`;
+    el.append(' · ', a);
+  };
+  look();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) look(); });
 });
 
 let editor = null;

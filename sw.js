@@ -1,7 +1,7 @@
 // own prefix: the computer version (artist-cache-*) may share the origin
 const CACHE_PREFIX = 'artist-cloud-';
 // bump with every change: a new version is fetched whole, in the background
-const CACHE_NAME = `${CACHE_PREFIX}v115`;
+const CACHE_NAME = `${CACHE_PREFIX}v116`;
 
 const APP_SHELL = [
   './',
@@ -108,6 +108,8 @@ self.addEventListener('fetch', event => {
   if (url.origin !== self.location.origin) return;
   // the dev server's log (dev_server.py): always the live answer
   if (url.pathname.endsWith('/__log')) return;
+  // what's asked to learn of a new version, and the page that brings it
+  if (/\/(sw\.js|update\.html)$/.test(url.pathname)) return;
   event.respondWith(
     caches.open(CACHE_NAME).then(cache => cache.match(event.request, { ignoreSearch: true }).then(hit => hit || fetch(event.request)
       .then(response => {
