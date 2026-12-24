@@ -3487,6 +3487,7 @@ export async function startEditor(choice) {
     timeline.render();
     renderOnionSkin();
     updateHistoryButtons();
+    drawSelectionOutline(); // (an object's frame: its picture may be another size now)
   }));
 
   redoBtn.addEventListener('click', () => runHistory(redoBtn, async () => {
@@ -3497,6 +3498,7 @@ export async function startEditor(choice) {
     timeline.render();
     renderOnionSkin();
     updateHistoryButtons();
+    drawSelectionOutline(); // (an object's frame: its picture may be another size now)
   }));
 
   clearBtn.addEventListener('click', () => {
