@@ -1,5 +1,6 @@
 import { paintLayers, StackPads } from './LayerStack.js';
-import { muxMp4, StreamingMp4Writer } from './Mp4Muxer.js';
+import { StreamingMp4Writer, MemoryFile } from './Mp4Muxer.js';
+import { audible, clipEnd, encodeSounds } from './Sound.js';
 import { readFrameImage, drawFrameImage, decodeImage, TILE } from './Frame.js';
 
 const OPFS_TEMP_PREFIX = 'artist-export-tmp-';
@@ -258,7 +259,9 @@ function uhdSize(w, h) {
 // H.264 stream via WebCodecs, then muxes it into a .mp4 with Mp4Muxer.
 // Never touches layerManager's live playhead/DOM display.
 // uhd: in 4K — the drawing enlarged. It adds no detail, but sites compress
-// a 4K video far less, so the lines stay clean after uploading
+// a 4K video far less, so the lines stay clean after uploading.
+// Returns { blob, silent }: silent — there are sounds, but this browser can't
+// put them into a video
 export async function exportAnimationMp4(layerManager, { onProgress, uhd = false } = {}) {
   if (!isMp4ExportSupported()) {
     throw new Error('Кодирование видео (WebCodecs) не поддерживается в этом браузере');
@@ -267,6 +270,11 @@ export async function exportAnimationMp4(layerManager, { onProgress, uhd = false
   const { pixelWidth, pixelHeight } = layerManager.activeLayer;
   const { width, height } = uhd ? uhdSize(pixelWidth, pixelHeight) : { width: alignTo16(pixelWidth), height: alignTo16(pixelHeight) };
   const seconds = (layerManager.totalDuration - layerManager.firstTick) / TICKS;
+  // the sounds first: they take little, and are laid in between the frames
+  const { firstTick, totalDuration } = layerManager;
+  const clips = audible(layerManager.sounds).filter(c => c.at < totalDuration / TICKS && clipEnd(c) > firstTick / TICKS);
+  const sound = clips.length ? await encodeSounds(clips, firstTick, totalDuration) : null;
+  const silent = clips.length > 0 && !sound;
   const room = (navigator.storage?.getDirectory ? MAX_BYTES : MAX_BYTES_IN_MEMORY) * 8;
   const bitrate = Math.round(Math.min(uhd ? BITRATE_UHD : BITRATE, room / Math.max(1, seconds)));
 
@@ -277,7 +285,7 @@ export async function exportAnimationMp4(layerManager, { onProgress, uhd = false
   // (a phone may say yes to a profile and then fail at it)
   for (const [i, config] of configs.entries()) {
     try {
-      return await encodeMp4(layerManager, config, { onProgress, uhd });
+      return { blob: await encodeMp4(layerManager, config, { onProgress, uhd, sound }), silent, sound };
     } catch (e) {
       if (!e.encoder || i === configs.length - 1) throw e;
     }
@@ -288,7 +296,7 @@ export async function exportAnimationMp4(layerManager, { onProgress, uhd = false
 // marks an error as the encoder's: another profile may still work
 const encoderError = (msg, config) => Object.assign(new Error(`${msg} [codec=${config.codec}, ${config.width}x${config.height}]`), { encoder: true });
 
-async function encodeMp4(layerManager, config, { onProgress, uhd }) {
+async function encodeMp4(layerManager, config, { onProgress, uhd, sound }) {
   const { width, height } = config;
   // from the animation's start to its end
   const firstTick = layerManager.firstTick;
@@ -296,11 +304,11 @@ async function encodeMp4(layerManager, config, { onProgress, uhd }) {
 
   // stream straight to disk (OPFS) when available so long exports (thousands
   // of frames) never hold every encoded sample's bytes in memory at once —
-  // only their sizes do. Falls back to the old in-memory muxing otherwise.
+  // only their sizes do. Into memory otherwise.
   const opfsStream = await tryOpenOpfsStream();
-  const streamWriter = opfsStream ? new StreamingMp4Writer(opfsStream.writable, { width, height, timescale: FPS }) : null;
-  const samples = streamWriter ? null : [];
-  if (streamWriter) await streamWriter.start();
+  const memory = opfsStream ? null : new MemoryFile();
+  const writer = new StreamingMp4Writer(opfsStream?.writable ?? memory, { width, height, timescale: FPS, sound });
+  await writer.start();
 
   let description = null;
   let color = null;
@@ -329,7 +337,7 @@ async function encodeMp4(layerManager, config, { onProgress, uhd }) {
   try {
     encoder.configure(config);
   } catch (e) {
-    if (streamWriter) await streamWriter.abort();
+    await writer.abort();
     throw encoderError(e.message, config);
   }
 
@@ -339,8 +347,7 @@ async function encodeMp4(layerManager, config, { onProgress, uhd }) {
   async function drainPendingChunks() {
     while (pendingChunks.length) {
       const sample = pendingChunks.shift();
-      if (streamWriter) await streamWriter.addSample(sample.data, sample.key);
-      else samples.push(sample);
+      await writer.addSample(sample.data, sample.key);
     }
   }
 
@@ -401,8 +408,8 @@ async function encodeMp4(layerManager, config, { onProgress, uhd }) {
       throw new Error('Кодировщик не вернул конфигурацию декодера (avcC)');
     }
 
-    if (streamWriter) {
-      await streamWriter.finish(description, totalTicks * REPEAT, color);
+    await writer.finish(description, totalTicks * REPEAT, color);
+    if (opfsStream) {
       // left in OPFS deliberately (not deleted here) — the file handed back
       // may still be mid-share/download; the NEXT export's tryOpenOpfsStream()
       // cleans up this leftover before starting.
@@ -413,17 +420,9 @@ async function encodeMp4(layerManager, config, { onProgress, uhd }) {
       return new Blob([opfsFile], { type: 'video/mp4' });
     }
 
-    const mp4Bytes = muxMp4({
-      width, height,
-      timescale: FPS,
-      durationTicks: totalTicks * REPEAT,
-      samples,
-      description,
-      color,
-    });
-    return new Blob([mp4Bytes], { type: 'video/mp4' });
+    return memory.blob('video/mp4');
   } catch (e) {
-    if (streamWriter) await streamWriter.abort();
+    await writer.abort();
     throw e;
   } finally {
     if (encoder.state !== 'closed') encoder.close();

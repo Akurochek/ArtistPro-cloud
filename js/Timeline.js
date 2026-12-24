@@ -335,6 +335,7 @@ export class Timeline {
     }
 
     this.innerEl.style.setProperty('--tick', `${this.pxPerTick}px`);
+    this.afterRows?.(); // (the sounds' rows, SoundTrack.js)
     this._renderRuler();
     this.updatePlayhead();
     this._updateScrollbar();
@@ -681,6 +682,15 @@ export class Timeline {
     if (x >= el.scrollLeft && x + this.pxPerTick <= el.scrollLeft + el.clientWidth) return;
     el.scrollLeft = Math.max(0, x - el.clientWidth / 3);
     this._updateScrollbar();
+  }
+
+  // playing: past the edge the strip turns a page
+  followPlayhead() {
+    const el = this.scrollEl;
+    if (!el.clientWidth || this._cellDragging) return;
+    const x = this.innerEl.offsetLeft + this.layerManager.playhead * this.pxPerTick;
+    if (x >= el.scrollLeft && x < el.scrollLeft + el.clientWidth) return;
+    el.scrollLeft = Math.max(0, x - 24);
   }
 
   _placeEnd(end, auto = this.layerManager.endTime == null) {

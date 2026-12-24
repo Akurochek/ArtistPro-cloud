@@ -112,6 +112,22 @@
         <button data-icon="trash-2" id="framesDelBtn" class="icon-btn small" title="Удалить выделенные"></button>
       </div>
 
+      <!-- a sound picked on the strip: what to do with it -->
+      <div id="soundBar" class="selection-bar frames-bar">
+        <button data-icon="x" id="soundDoneBtn" class="icon-btn small" title="Готово"></button>
+        <button data-icon="volume-2" id="soundVolBtn" class="icon-btn small" title="Громкость и плавность"></button>
+        <button data-icon="scissors" id="soundCutBtn" class="icon-btn small" title="Разрезать на текущем кадре"></button>
+        <button data-icon="copy" id="soundCopyBtn" class="icon-btn small" title="Копия — следом"></button>
+        <button data-icon="trash-2" id="soundDelBtn" class="icon-btn small" title="Удалить звук"></button>
+      </div>
+      <div id="soundCard">
+        <label class="sound-vol"><span>Громкость</span><input type="range" id="soundVolume" min="0" max="200" step="5" value="100"><b id="soundVolumeVal">100%</b></label>
+        <div class="ve-choice">
+          <button id="soundFadeInBtn">Плавное начало</button><button id="soundFadeOutBtn">Плавный конец</button>
+        </div>
+        <button id="soundFitBtn">Обрезать по концу рисунков</button>
+      </div>
+
       <div id="tweenBar" class="selection-bar tween-bar">
         <button data-icon="minus" id="tweenFewerBtn" class="icon-btn small" title="Меньше кадров"></button>
         <input id="tweenCount" class="tween-count" type="text" inputmode="numeric" enterkeyhint="done" maxlength="2" value="8" title="Кадров — нажмите, чтобы ввести число">
@@ -335,12 +351,15 @@
       <div class="presets">
         <button data-icon="video" id="importVideoBtn" data-native-tap class="preset-btn export-choice-btn">Видео — кадрами</button>
         <button data-icon="image-plus" id="importImageBtn" data-native-tap class="preset-btn export-choice-btn">Картинка</button>
+        <button data-icon="music" id="importSoundBtn" data-native-tap class="preset-btn export-choice-btn">Звук — музыка, голос</button>
       </div>
       <button id="importCancelBtn" class="secondary-btn">Отмена</button>
     </div>
   </div>
   <input type="file" id="videoFileInput" accept="video/*" style="display:none">
   <input type="file" id="imageFileInput" accept="image/*" style="display:none">
+  <!-- (from a video its sound is taken) -->
+  <input type="file" id="soundFileInput" accept="audio/*,video/*,.mp3,.m4a,.aac,.wav,.ogg,.flac" style="display:none">
 
   <!-- a video being imported: which piece, which part, how fast -->
   <div id="videoEditor">

@@ -25,6 +25,8 @@ import { openBackgroundDialog } from './BackgroundDialog.js';
 import { placeVideo, coversDocument, drawPlaced, placedBounds } from './VideoPlacement.js';
 import { EASINGS, EASING_FNS } from './Easing.js';
 import { LiquifyTouch, dabSpacing } from './Liquify.js';
+import { SoundPlayer, loadSound, soundData, rememberSound, wavOf, newClip, audible, clipEnd, MAX_SECONDS } from './Sound.js';
+import { SoundTrack } from './SoundTrack.js';
 
 // fill borders ("границы"): thin lines the bucket stops at, never exported
 const GUIDE_COLOR = '#00b4ff';
@@ -254,6 +256,7 @@ export async function startEditor(choice) {
       playhead: layerManager.playhead,
       endTime: layerManager.endTime,
       startTime: layerManager.startTime,
+      sounds: layerManager.sounds,
       backgroundMode: layerManager.backgroundMode,
       backgroundColor: layerManager.backgroundColor,
       backgroundImageBlob: layerManager.backgroundMode === 'image' ? layerManager.backgroundImageBlob : null,
@@ -321,6 +324,7 @@ export async function startEditor(choice) {
     restoreLayers(layerManager, choice.project.layers);
     layerManager.endTime = choice.project.endTime ?? null;
     layerManager.startTime = choice.project.startTime ?? null;
+    layerManager.sounds = choice.project.sounds ?? [];
     layerManager.setPlayhead(choice.project.playhead ?? 0);
     if (choice.project.backgroundMode === 'image' && choice.project.backgroundImageBlob) {
       await layerManager.setBackgroundImage(choice.project.backgroundImageBlob);
@@ -530,6 +534,8 @@ export async function startEditor(choice) {
     },
     onScrub: t => {
       stopPlayback();
+      // (what's heard there, a frame of it: to find a word, a beat)
+      if (t !== layerManager.playhead && layerManager.sounds.length) soundPlayer.blip(audible(layerManager.sounds), t);
       const t0 = performance.now();
       layerManager.setPlayhead(t);
       watchSeek('seek', t0);
@@ -538,6 +544,120 @@ export async function startEditor(choice) {
       renderOnionSkin();
     },
   });
+
+  // ---- sounds under the frames (Sound.js, SoundTrack.js) ----
+  const soundPlayer = new SoundPlayer();
+  const soundBar = document.getElementById('soundBar');
+  const soundCard = document.getElementById('soundCard');
+  const soundVolume = document.getElementById('soundVolume');
+  const soundVolumeVal = document.getElementById('soundVolumeVal');
+  const soundFadeInBtn = document.getElementById('soundFadeInBtn');
+  const soundFadeOutBtn = document.getElementById('soundFadeOutBtn');
+  const soundFitBtn = document.getElementById('soundFitBtn');
+  const FADE = 1; // seconds
+
+  const soundTrack = new SoundTrack(timeline, layerManager, {
+    onPick: clip => {
+      soundBar.classList.toggle('show', Boolean(clip));
+      if (!clip) {
+        soundCard.classList.remove('open');
+        return;
+      }
+      soundVolume.value = String(Math.round(clip.volume * 100));
+      soundVolumeVal.textContent = `${soundVolume.value}%`;
+      soundFadeInBtn.classList.toggle('active', clip.fadeIn > 0);
+      soundFadeOutBtn.classList.toggle('active', clip.fadeOut > 0);
+      const end = (layerManager.endTime ?? layerManager.drawnDuration) / 12;
+      soundFitBtn.disabled = clipEnd(clip) <= end + 1e-6 || clip.at >= end;
+    },
+    onChange: (clip, old) => changeSounds(layerManager.sounds.map(c => (c === old ? clip : c))),
+  });
+  timeline.afterRows = () => soundTrack.render();
+
+  // one step for undo
+  function changeSounds(sounds, { keepPlaying = false } = {}) {
+    if (!keepPlaying) stopPlayback();
+    layerManager.sounds = sounds;
+    timeline.render();
+    scheduleSave();
+    updateHistoryButtons();
+  }
+  const changePicked = (props, opts) => {
+    const clip = soundTrack.picked;
+    if (clip) changeSounds(layerManager.sounds.map(c => (c === clip ? { ...c, ...props } : c)), opts);
+  };
+
+  async function importSoundFile(file) {
+    stopPlayback();
+    const at = layerManager.playhead / 12;
+    showSaveToast('Открываю звук…', 'ok', 60000);
+    try {
+      let blob = new Blob([await file.arrayBuffer()], { type: file.type });
+      const data = await loadSound(blob).catch(() => { throw new Error('в файле нет звука или формат не поддерживается'); });
+      const total = data.buffer.duration;
+      if (total > MAX_SECONDS) throw new Error(`он слишком длинный, можно до ${MAX_SECONDS / 60} минут`);
+      if (total < 0.02) throw new Error('он пустой');
+      // out of a video only the sound is kept
+      if (file.type.startsWith('video/')) {
+        blob = wavOf(data.buffer);
+        rememberSound(blob, data);
+      }
+      const clip = newClip({ name: file.name.replace(/\.[^.]+$/, '') || 'Звук', blob, at, total, length: total });
+      dlog('sound-import', { type: file.type, s: +total.toFixed(1), mb: +(blob.size / 1e6).toFixed(1) });
+      changeSounds([...layerManager.sounds, clip]);
+      soundTrack.pick(clip.id);
+      showSaveToast('Звук добавлен под кадры', 'ok', 2200);
+    } catch (e) {
+      showSaveToast('', 'ok', 1);
+      alert('Не удалось добавить звук: ' + e.message);
+    }
+  }
+
+  document.getElementById('soundDoneBtn').addEventListener('click', () => soundTrack.pick(null));
+  document.getElementById('soundVolBtn').addEventListener('click', () => soundCard.classList.toggle('open'));
+  // heard at once while it's playing; one step for undo when let go
+  soundVolume.addEventListener('input', () => {
+    soundVolumeVal.textContent = `${soundVolume.value}%`;
+    if (soundTrack.picked) soundPlayer.setVolume(soundTrack.picked.id, Number(soundVolume.value) / 100);
+  });
+  soundVolume.addEventListener('change', () => changePicked({ volume: Number(soundVolume.value) / 100 }, { keepPlaying: true }));
+  soundFadeInBtn.addEventListener('click', () => changePicked({ fadeIn: soundTrack.picked?.fadeIn ? 0 : FADE }));
+  soundFadeOutBtn.addEventListener('click', () => changePicked({ fadeOut: soundTrack.picked?.fadeOut ? 0 : FADE }));
+  soundFitBtn.addEventListener('click', () => {
+    const c = soundTrack.picked;
+    const end = (layerManager.endTime ?? layerManager.drawnDuration) / 12;
+    if (c && c.at < end) changePicked({ length: Math.min(c.length, end - c.at) });
+  });
+  document.getElementById('soundCutBtn').addEventListener('click', () => {
+    const c = soundTrack.picked;
+    const t = layerManager.playhead / 12;
+    if (!c || t <= c.at + 1e-6 || t >= clipEnd(c) - 1e-6) {
+      showSaveToast('Поставьте красную линию туда, где резать', 'warn', 3000);
+      return;
+    }
+    const left = { ...c, length: t - c.at, fadeOut: 0 };
+    const right = newClip({ ...c, id: undefined, at: t, offset: c.offset + t - c.at, length: clipEnd(c) - t, fadeIn: 0 });
+    changeSounds(layerManager.sounds.flatMap(o => (o === c ? [left, right] : [o])));
+    soundTrack.pick(right.id);
+  });
+  document.getElementById('soundCopyBtn').addEventListener('click', () => {
+    const c = soundTrack.picked;
+    if (!c) return;
+    const copy = newClip({ ...c, id: undefined, at: Math.ceil(clipEnd(c) * 12 - 1e-6) / 12 });
+    changeSounds([...layerManager.sounds, copy]);
+    soundTrack.pick(copy.id);
+  });
+  document.getElementById('soundDelBtn').addEventListener('click', () => {
+    const c = soundTrack.picked;
+    if (!c) return;
+    changeSounds(layerManager.sounds.filter(o => o !== c));
+    showSaveToast('Звук удалён — «Отменить» вернёт', 'ok', 2200);
+  });
+  // drawing again: its bar out of the way
+  canvasWrap.addEventListener('pointerdown', e => {
+    if (!e.target.closest('#soundBar, #soundCard')) soundTrack.pick(null);
+  }, true);
+  for (const el of [soundBar, soundCard]) el.addEventListener('pointerdown', e => e.stopPropagation());
 
   // onion skin is drawn by Display from the neighbouring frames — make
   // sure they're decoded, then redraw
@@ -2777,10 +2897,39 @@ export async function startEditor(choice) {
     return { stop: () => { stopped = true; clearTimeout(timer); } };
   }
 
+  // With sound its clock leads: fn(tick) each time another tick is heard —
+  // a frame the phone was too busy for is skipped, the sound never waits
+  function startSoundTicker(fn) {
+    let timer = 0;
+    let stopped = false;
+    let shown = layerManager.playhead;
+    let silentSince = 0;
+    const run = () => {
+      // (the device taken away — a call: stopped, not stuck)
+      if (soundPlayer.running) silentSince = 0;
+      else if (performance.now() - (silentSince ||= performance.now()) > 1500) {
+        stopPlayback();
+        return;
+      }
+      soundPlayer.keepAhead();
+      // (a hair early counts: timers don't come to the millisecond)
+      const pos = soundPlayer.position() + 0.02;
+      const tick = Math.floor(pos);
+      if (tick !== shown) {
+        shown = tick;
+        fn(tick >= soundPlayer.end ? soundPlayer.first : tick);
+      }
+      if (!stopped) timer = setTimeout(run, Math.max(4, Math.min(100, ((tick + 1 - pos) * 1000) / 12)));
+    };
+    run();
+    return { stop: () => { stopped = true; clearTimeout(timer); } };
+  }
+
   function stopPlayback() {
     if (!playTimer) return;
     playTimer.stop();
     playTimer = null;
+    soundPlayer.stop();
     // back to full frames: every layer's frame decoded again — its preview
     // shown till then (Display) — and the previews dropped once they all are
     const wasPreview = previewSizeNow();
@@ -2882,6 +3031,7 @@ export async function startEditor(choice) {
   for (const [btnId, inputId, take] of [
     ['importVideoBtn', 'videoFileInput', file => importVideoFile(file)],
     ['importImageBtn', 'imageFileInput', file => importImageFile(file)],
+    ['importSoundBtn', 'soundFileInput', file => importSoundFile(file)],
   ]) {
     const input = document.getElementById(inputId);
     document.getElementById(btnId).addEventListener('click', () => {
@@ -3256,6 +3406,8 @@ export async function startEditor(choice) {
       stopPlayback();
       return;
     }
+    const sounds = audible(layerManager.sounds);
+    if (sounds.length) soundPlayer.wake(); // (allowed only in the tap itself)
     setIcon(playBtn, 'pause');
     // outside the animation (before its start, past its end): from its start
     if (layerManager.playhead < layerManager.firstTick || layerManager.playhead >= layerManager.totalDuration) {
@@ -3291,30 +3443,43 @@ export async function startEditor(choice) {
       return l.keepFrames(true).slice(0, depth).every(f => f.isBlank || (previewSizeNow() ? f.previewReady : f.resident));
     });
     let warmUntil = performance.now() + Math.min(3000, 1500 + Math.max(0, shown - 10) * 30);
+    // (opened just now, the sounds may still be decoding: up to 15 s for them)
+    const soundUntil = performance.now() + 15000;
+    const soundsReady = () => performance.now() > soundUntil || sounds.every(c => soundData(c.blob));
     playTimer = startTicker(() => {
       if (warmUntil) {
-        if (performance.now() < warmUntil && !shownNow()) return;
+        if ((performance.now() < warmUntil && !shownNow()) || !soundsReady()) return;
         warmUntil = 0;
         playStats.last = performance.now();
+        if (sounds.length) {
+          playTimer.stop();
+          soundPlayer.start(sounds, layerManager.playhead, layerManager.firstTick, layerManager.totalDuration);
+          playTimer = startSoundTicker(goTo);
+          return;
+        }
       }
+      // loops at the animation's end (frames past it don't play): from the
+      // start to the end, round and round (frames outside don't play)
+      const next = layerManager.playhead + 1;
+      const first = layerManager.firstTick;
+      goTo(next >= layerManager.totalDuration || next < first ? first : next);
+    }, 1000 / 12);
+    function goTo(tick) {
       const tt = performance.now();
       // how late the tick came (should be every 83 ms)
       perfAdd('play-gap', tt - playStats.last);
       playStats.last = tt;
       playStats.ticks++;
-      // loops at the animation's end (frames past it don't play)
-      const next = layerManager.playhead + 1;
-      // from the start to the end, round and round (frames outside don't play)
-      const first = layerManager.firstTick;
-      layerManager.setPlayhead(next >= layerManager.totalDuration || next < first ? first : next);
+      layerManager.setPlayhead(tick);
       timeline.updatePlayhead();
+      timeline.followPlayhead();
       perfAdd('play-tick', performance.now() - tt);
       // layers whose frame isn't decoded yet: shown late / stale this tick
       perfAdd('play-miss', layerManager.layers.filter(l => {
         const f = l.visible && !l.ended ? l.currentFrame : null;
         return f && !f.isBlank && !(previewSizeNow() ? f.previewReady : f.resident);
       }).length);
-    }, 1000 / 12);
+    }
     updateObjectBar(); // (no object guides while playing)
   });
 
@@ -4468,11 +4633,12 @@ export async function startEditor(choice) {
     showExportProgress('Кодирование… 0%');
     try {
       const te = performance.now();
-      const blob = await exportAnimationMp4(layerManager, {
+      const { blob, silent, sound } = await exportAnimationMp4(layerManager, {
         uhd: choice === 'mp4-4k',
         onProgress: (current, total) => updateExportProgress(current, total),
       });
-      perf('export-' + choice, te, { ticks: layerManager.totalDuration, mb: +(blob.size / 1048576).toFixed(1) });
+      perf('export-' + choice, te, { ticks: layerManager.totalDuration, mb: +(blob.size / 1048576).toFixed(1), silent, sound: sound && { kind: sound.kind, n: sound.samples.length, fed: sound.fed, priming: sound.priming } });
+      if (silent) alert('Этот браузер не умеет записывать звук в видео — файл будет без звука. На айфоне нужна iOS 26 или новее.');
       await deliver(blob, `artist-animation${choice === 'mp4-4k' ? '-4k' : ''}-${Date.now()}.mp4`);
     } catch (e) {
       failed('Не удалось создать MP4', e);

@@ -332,7 +332,7 @@ html, body {
 /* one track shows: the selected layer's */
 .track-label-list {
   flex: 0 1 auto;
-  max-height: 53px;
+  max-height: calc(53px + var(--sound-h, 0px));
   overflow-y: auto;
   overscroll-behavior: contain;
   touch-action: none;
@@ -401,7 +401,7 @@ html, body {
 .track-scroll {
   flex: 1 1 auto;
   /* the ruler + the one track */
-  max-height: calc(21px + 53px);
+  max-height: calc(21px + 53px + var(--sound-h, 0px)); /* (the sounds: SoundTrack.js) */
   /* scrolled by Timeline's own swipe handling (and the scrollbar below),
      not the browser's — see Timeline._wireSwipe */
   overflow-x: hidden;
@@ -3356,7 +3356,8 @@ input.tween-count {
   background: #242428;
 }
 #videoEditor .ve-choice button,
-#onionMenu .ve-choice button {
+#onionMenu .ve-choice button,
+#soundCard .ve-choice button {
   flex: 1 1 auto;
   background: none;
   font-family: inherit;
@@ -3370,11 +3371,13 @@ input.tween-count {
   font-size: 14px;
 }
 #videoEditor .ve-choice button:disabled,
-#onionMenu .ve-choice button:disabled {
+#onionMenu .ve-choice button:disabled,
+#soundCard .ve-choice button:disabled {
   opacity: 0.35;
 }
 #videoEditor .ve-choice button.active,
-#onionMenu .ve-choice button.active {
+#onionMenu .ve-choice button.active,
+#soundCard .ve-choice button.active {
   background: #4a4a50;
   color: #fff;
 }
@@ -3466,4 +3469,157 @@ input.tween-count {
 }
 #onionMenu .ve-choice button.active[data-side='both'] {
   background: linear-gradient(90deg, #2f62d9, #cf2448);
+}
+
+/* sounds on the timeline */
+#timelineBar .track-row.sound-row,
+#timelineBar .track-label.sound-label {
+  position: relative;
+  height: 36px;
+  min-height: 36px;
+  box-sizing: border-box;
+}
+#timelineBar .sound-label {
+  gap: 5px;
+  color: #9a9a9a;
+  cursor: default;
+}
+.sound-label svg.icon {
+  width: 14px;
+  height: 14px;
+  color: #45c79b;
+}
+.sound-clip {
+  position: absolute;
+  top: 3px;
+  height: 30px;
+  box-sizing: border-box;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #1d6b52;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.sound-clip canvas {
+  position: absolute;
+  top: 0;
+  height: 30px;
+  pointer-events: none;
+}
+.sound-name {
+  position: sticky;
+  left: 6px;
+  display: inline-block;
+  max-width: 100%;
+  padding: 1px 5px;
+  margin-top: 2px;
+  border-radius: 4px;
+  background: rgba(10, 40, 30, 0.6);
+  color: #eafff6;
+  font-size: 10px;
+  line-height: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.sound-clip.loading {
+  opacity: 0.55;
+}
+.sound-clip.broken {
+  background: #7a3434;
+}
+.sound-clip.dragging {
+  opacity: 0.85;
+  z-index: 2;
+}
+.sound-clip.picked::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border: 2px solid #7dffd2;
+  border-radius: 6px;
+  pointer-events: none;
+}
+/* the edges to trim it by: only when picked */
+.sound-edge {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  bottom: 0;
+  width: 20px;
+  max-width: 40%;
+  display: none;
+  cursor: ew-resize;
+}
+.sound-edge.left {
+  left: 0;
+}
+.sound-edge.right {
+  right: 0;
+}
+.sound-edge::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  background: #7dffd2;
+}
+.sound-edge.left::before {
+  left: 0;
+}
+.sound-edge.right::before {
+  right: 0;
+}
+.sound-clip.picked .sound-edge {
+  display: block;
+}
+#soundCard {
+  position: absolute;
+  z-index: 61;
+  left: 50%;
+  bottom: calc(80px + var(--timeline-h, 0px));
+  transform: translateX(-50%);
+  display: none;
+  flex-direction: column;
+  gap: 10px;
+  width: min(330px, calc(100% - 24px));
+  box-sizing: border-box;
+  padding: 12px;
+  border-radius: 16px;
+  background: rgba(30, 30, 32, 0.96);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  color: #e6e6e6;
+  font-size: 14px;
+}
+#soundCard.open {
+  display: flex;
+}
+.sound-vol {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.sound-vol input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 32px;
+  accent-color: #4a7dff;
+}
+.sound-vol b {
+  width: 44px;
+  text-align: right;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+#soundFitBtn {
+  min-height: 40px;
+  border: none;
+  border-radius: 10px;
+  background: #2b2b2f;
+  color: #e6e6e6;
+  font: inherit;
+}
+#soundFitBtn:disabled {
+  opacity: 0.4;
 }

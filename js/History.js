@@ -63,6 +63,7 @@ export function snapshotProject(lm) {
     })),
     activeId: lm.activeLayer?.id ?? null,
     endTime: lm.endTime, startTime: lm.startTime,
+    sounds: lm.sounds,
     bg: { mode: lm.backgroundMode, color: lm.backgroundColor, blob: lm.backgroundImageBlob, bitmap: lm.backgroundImageBitmap },
   };
 }
@@ -71,6 +72,7 @@ export function snapshotProject(lm) {
 export function sameProject(a, b) {
   if (!a || !b || a.layers.length !== b.layers.length) return false;
   if (a.endTime !== b.endTime || a.startTime !== b.startTime) return false;
+  if (a.sounds.length !== b.sounds.length || a.sounds.some((c, i) => c !== b.sounds[i])) return false;
   if (a.bg.mode !== b.bg.mode || a.bg.color !== b.bg.color || a.bg.blob !== b.bg.blob) return false;
   for (let i = 0; i < a.layers.length; i++) {
     if (a.layers[i] !== b.layers[i]) return false;
@@ -97,6 +99,7 @@ function restoreProject(lm, s) {
   });
   lm.endTime = s.endTime;
   lm.startTime = s.startTime;
+  lm.sounds = s.sounds;
   Object.assign(lm, { backgroundMode: s.bg.mode, backgroundColor: s.bg.color, backgroundImageBlob: s.bg.blob, backgroundImageBitmap: s.bg.bitmap });
   if (s.activeId != null && lm.layers.some(l => l.id === s.activeId)) lm.setActive(s.activeId);
   else lm.activeIndex = Math.min(Math.max(0, lm.activeIndex), lm.layers.length - 1);

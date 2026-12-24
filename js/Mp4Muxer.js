@@ -1,4 +1,5 @@
-// Minimal, single-video-track, non-fragmented MP4 (ISO BMFF) muxer.
+// Minimal, non-fragmented MP4 (ISO BMFF) muxer: a video track and, if there
+// is one, a sound track.
 // Takes pre-encoded H.264 access units (AVCC format: each NAL unit prefixed
 // by a 4-byte big-endian length, no Annex-B start codes — exactly what
 // WebCodecs' VideoEncoder emits when configured with avc:{format:'avc'}),
@@ -79,11 +80,11 @@ function mvhdBox(timescale, duration) {
     u32be(0), u32be(0),
     identityMatrix(),
     u32be(0), u32be(0), u32be(0), u32be(0), u32be(0), u32be(0),
-    u32be(2),
+    u32be(3), // the next track's number
   );
 }
 
-function tkhdBox(trackId, duration, width, height) {
+function tkhdBox(trackId, duration, width, height, volume = 0) {
   return box('tkhd',
     u8(0, 0, 0, 0x07),
     u32be(0), u32be(0),
@@ -93,7 +94,7 @@ function tkhdBox(trackId, duration, width, height) {
     u32be(0), u32be(0),
     u16be(0),
     u16be(0),
-    u16be(0),
+    fixed88(volume),
     u16be(0),
     identityMatrix(),
     fixed1616(width),
@@ -112,13 +113,13 @@ function mdhdBox(timescale, duration) {
   );
 }
 
-function hdlrBox() {
+function hdlrBox(type = 'vide', name = 'VideoHandler') {
   return box('hdlr',
     u32be(0),
     u32be(0),
-    strBytes('vide'),
+    strBytes(type),
     u32be(0), u32be(0), u32be(0),
-    concatBytes([strBytes('VideoHandler'), u8(0)]),
+    concatBytes([strBytes(name), u8(0)]),
   );
 }
 
@@ -189,8 +190,13 @@ function sttsBox(sampleCount, sampleDelta) {
   return box('stts', u32be(0), u32be(1), u32be(sampleCount), u32be(sampleDelta));
 }
 
-function stscBox(samplesPerChunk) {
-  return box('stsc', u32be(0), u32be(1), u32be(1), u32be(samplesPerChunk), u32be(1));
+// chunks: [{ offset, count }] — pieces of a track one after another in the file
+function stscBox(chunks) {
+  const runs = [];
+  chunks.forEach((c, i) => {
+    if (!i || chunks[i - 1].count !== c.count) runs.push(u32be(i + 1), u32be(c.count), u32be(1));
+  });
+  return box('stsc', u32be(0), u32be(runs.length / 3), ...runs);
 }
 
 // which samples are keyframes (1-based). Without it every frame counts as
@@ -208,90 +214,62 @@ function stszBox(sizes) {
   return box('stsz', ...parts);
 }
 
-function stcoBox(chunkOffset) {
-  return box('stco', u32be(0), u32be(1), u32be(chunkOffset));
+function stcoBox(chunks) {
+  return box('stco', u32be(0), u32be(chunks.length), ...chunks.map(c => u32be(c.offset)));
 }
 
-function stblBox(stsd, stts, stss, stsc, stsz, stco) {
-  return box('stbl', stsd, stts, stss, stsc, stsz, stco);
+// ---- the sound track ----
+
+function smhdBox() {
+  return box('smhd', u32be(0), u16be(0), u16be(0));
+}
+
+// sound: from encodeSounds (Sound.js)
+function soundEntryBox(sound) {
+  const head = [
+    u8(0, 0, 0, 0, 0, 0), u16be(1),
+    u32be(0), u32be(0),
+    u16be(sound.channels), u16be(16),
+    u16be(0), u16be(0),
+    fixed1616(sound.rate),
+  ];
+  if (sound.kind === 'opus') {
+    // OpusHead: the same numbers, the other way round
+    const d = sound.description;
+    const v = d && new DataView(d.buffer, d.byteOffset, d.byteLength);
+    const skip = v && d.length >= 19 ? v.getUint16(10, true) : 312;
+    return box('Opus', ...head, box('dOps', u8(0, sound.channels), u16be(skip), u32be(sound.rate), u16be(0), u8(0)));
+  }
+  // what a decoder has to know (AudioSpecificConfig): AAC-LC, 48 kHz, stereo
+  // unless told otherwise
+  const d = sound.description;
+  const config = d && d.length >= 2 && d.length <= 16 && [2, 5, 29].includes(d[0] >> 3) ? d : u8(0x11, 0x90);
+  const part = (tag, ...p) => {
+    const body = concatBytes(p);
+    return concatBytes([u8(tag, body.length), body]);
+  };
+  const esds = box('esds', u32be(0),
+    part(3, u16be(2), u8(0),
+      part(4, u8(0x40, 0x15, 0, 0, 0), u32be(256000), u32be(192000), part(5, config)),
+      part(6, u8(2))));
+  return box('mp4a', ...head, esds);
 }
 
 function minfBox(vmhd, dinf, stbl) {
   return box('minf', vmhd, dinf, stbl);
 }
 
-function mdiaBox(mdhd, hdlr, minf) {
-  return box('mdia', mdhd, hdlr, minf);
-}
-
-function trakBox(tkhd, mdia) {
-  return box('trak', tkhd, mdia);
-}
-
-function moovBox(mvhd, trak) {
-  return box('moov', mvhd, trak);
-}
-
-function mdatBox(payload) {
-  return box('mdat', payload);
+// skip: this many of the track's own units at its start aren't shown
+function editBox(duration, skip) {
+  return box('edts', box('elst', u32be(0), u32be(1), u32be(duration), u32be(skip), fixed1616(1)));
 }
 
 // a frame lasts this many units of the track's clock — a clock ticking only
 // `fps` times a second is legal but unusual, and Apple's player is picky
 const UNITS_PER_FRAME = 1000;
 
-// samples: array of { data: Uint8Array, key: boolean }, one AVCC access unit
-// per video frame, in presentation order. All samples share one duration
-// (constant frame rate); timescale: frames per second.
-// description: AVCDecoderConfigurationRecord bytes (WebCodecs gives this to
-// you directly via the encoder's output metadata).
-export function muxMp4({ width, height, timescale, durationTicks, samples, description, color = null }) {
-  const sizes = samples.map(s => s.data.length);
-  const mdatPayload = concatBytes(samples.map(s => s.data));
-  const keys = samples.flatMap((s, i) => (s.key ? [i] : []));
-  timescale *= UNITS_PER_FRAME;
-  durationTicks *= UNITS_PER_FRAME;
-
-  const avcC = avcCBox(description);
-  const avc1 = avc1Box(width, height, avcC, colrBox(color));
-  const stsd = stsdBox(avc1);
-  const stts = sttsBox(samples.length, UNITS_PER_FRAME);
-  const stss = stssBox(keys);
-  const stsc = stscBox(samples.length);
-  const stsz = stszBox(sizes);
-
-  function build(mdatOffset) {
-    const ftyp = ftypBox();
-    const mvhd = mvhdBox(timescale, durationTicks);
-    const tkhd = tkhdBox(1, durationTicks, width, height);
-    const mdhd = mdhdBox(timescale, durationTicks);
-    const hdlr = hdlrBox();
-    const vmhd = vmhdBox();
-    const dinf = dinfBox();
-    const stco = stcoBox(mdatOffset);
-    const stbl = stblBox(stsd, stts, stss, stsc, stsz, stco);
-    const minf = minfBox(vmhd, dinf, stbl);
-    const mdia = mdiaBox(mdhd, hdlr, minf);
-    const trak = trakBox(tkhd, mdia);
-    const moov = moovBox(mvhd, trak);
-    return { ftyp, moov };
-  }
-
-  // stco's offset value doesn't change any box's byte length (always a fixed
-  // 4-byte field), so build once to measure ftyp+moov, then rebuild with the
-  // real offset now known — avoids manual in-place patching.
-  let { ftyp, moov } = build(0);
-  const mdatHeaderSize = 8;
-  const offset = ftyp.length + moov.length + mdatHeaderSize;
-  ({ ftyp, moov } = build(offset));
-
-  const mdat = mdatBox(mdatPayload);
-  return concatBytes([ftyp, moov, mdat]);
-}
-
-// Streaming variant of muxMp4: writes ftyp + mdat header + each sample
-// directly to a FileSystemWritableFileStream (OPFS) as they arrive, instead
-// of buffering every encoded sample's bytes in a JS array first. Only the
+// Writes ftyp + mdat header + each sample to a FileSystemWritableFileStream
+// (OPFS) as they arrive — or to a MemoryFile where there's none. Only the
 // per-sample sizes (a handful of bytes each) stay in memory — the actual
 // encoded video data lives on disk the whole time. This is what makes very
 // long exports (thousands of frames) not blow up browser memory.
@@ -300,14 +278,22 @@ export function muxMp4({ width, height, timescale, durationTicks, samples, descr
 // a placeholder up front and patched via a positioned write once the total
 // is known — this needs FileSystemWritableFileStream's `{type:'write',
 // position, data}` form, not just sequential appends.
+//
+// Samples: one AVCC access unit per video frame, in presentation order, all
+// lasting the same. sound (or null): encoded already (encodeSounds); it's
+// laid in between, a second at a time, so a player reads the file in order.
 export class StreamingMp4Writer {
-  constructor(writable, { width, height, timescale }) {
+  constructor(writable, { width, height, timescale, sound = null }) {
     this.writable = writable;
     this.width = width;
     this.height = height;
     this.timescale = timescale;
+    this.sound = sound?.samples.length ? sound : null;
     this.sizes = [];
     this.keys = [];
+    this.chunks = [];
+    this.soundChunks = [];
+    this.soundDone = 0; // its samples written
     this.offset = 0;
     this.mdatHeaderOffset = null;
     this.mdatPayloadOffset = null;
@@ -322,37 +308,44 @@ export class StreamingMp4Writer {
   }
 
   async addSample(bytes, key) {
-    if (key) this.keys.push(this.sizes.length);
+    const n = this.sizes.length;
+    if (this.sound && n % this.timescale === 0) await this._addSound(n / this.timescale + 1);
+    if (!this.chunks.length || this._soundLast) this.chunks.push({ offset: this.offset, count: 0 });
+    this._soundLast = false;
+    this.chunks[this.chunks.length - 1].count++;
+    if (key) this.keys.push(n);
     this.sizes.push(bytes.length);
     await this._append(bytes);
   }
 
+  // the sound up to that second
+  async _addSound(seconds) {
+    const { samples, rate, frame, priming } = this.sound;
+    const to = Math.min(samples.length, Math.ceil((seconds * rate + priming) / frame));
+    if (to <= this.soundDone) return;
+    const part = samples.slice(this.soundDone, to);
+    this.soundChunks.push({ offset: this.offset, count: part.length });
+    this.soundDone = to;
+    this._soundLast = true;
+    await this._append(concatBytes(part));
+  }
+
   async finish(description, durationTicks, color = null) {
+    if (this.sound) await this._addSound(Infinity);
     const timescale = this.timescale * UNITS_PER_FRAME;
     durationTicks *= UNITS_PER_FRAME;
     const totalPayload = this.offset - this.mdatPayloadOffset;
     const mdatSize = 8 + totalPayload;
     await this.writable.write({ type: 'write', position: this.mdatHeaderOffset, data: u32be(mdatSize) });
 
-    const avcC = avcCBox(description);
-    const avc1 = avc1Box(this.width, this.height, avcC, colrBox(color));
-    const stsd = stsdBox(avc1);
-    const stts = sttsBox(this.sizes.length, UNITS_PER_FRAME);
-    const stss = stssBox(this.keys);
-    const stsc = stscBox(this.sizes.length);
-    const stsz = stszBox(this.sizes);
-    const stco = stcoBox(this.mdatPayloadOffset);
-    const stbl = stblBox(stsd, stts, stss, stsc, stsz, stco);
-    const mvhd = mvhdBox(timescale, durationTicks);
-    const tkhd = tkhdBox(1, durationTicks, this.width, this.height);
-    const mdhd = mdhdBox(timescale, durationTicks);
-    const hdlr = hdlrBox();
-    const vmhd = vmhdBox();
-    const dinf = dinfBox();
-    const minf = minfBox(vmhd, dinf, stbl);
-    const mdia = mdiaBox(mdhd, hdlr, minf);
-    const trak = trakBox(tkhd, mdia);
-    const moov = moovBox(mvhd, trak);
+    const avc1 = avc1Box(this.width, this.height, avcCBox(description), colrBox(color));
+    const stbl = box('stbl',
+      stsdBox(avc1), sttsBox(this.sizes.length, UNITS_PER_FRAME), stssBox(this.keys),
+      stscBox(this.chunks), stszBox(this.sizes), stcoBox(this.chunks));
+    const video = box('trak',
+      tkhdBox(1, durationTicks, this.width, this.height),
+      box('mdia', mdhdBox(timescale, durationTicks), hdlrBox(), minfBox(vmhdBox(), dinfBox(), stbl)));
+    const moov = box('moov', mvhdBox(timescale, durationTicks), video, ...(this.sound ? [this._soundTrack(durationTicks)] : []));
 
     // the mdat-size patch above seeked the stream backward — resume writing
     // from the real end of the file explicitly, don't rely on cursor state.
@@ -362,6 +355,18 @@ export class StreamingMp4Writer {
     await this.writable.close();
   }
 
+  // durationTicks: as long as the picture
+  _soundTrack(durationTicks) {
+    const { samples, rate, frame, priming } = this.sound;
+    const stbl = box('stbl',
+      stsdBox(soundEntryBox(this.sound)), sttsBox(samples.length, frame),
+      stscBox(this.soundChunks), stszBox(samples.map(s => s.length)), stcoBox(this.soundChunks));
+    return box('trak',
+      tkhdBox(2, durationTicks, 0, 0, 1),
+      editBox(durationTicks, priming),
+      box('mdia', mdhdBox(rate, samples.length * frame), hdlrBox('soun', 'SoundHandler'), minfBox(smhdBox(), dinfBox(), stbl)));
+  }
+
   async abort() {
     try { await this.writable.close(); } catch { /* already closed/errored */ }
   }
@@ -369,5 +374,32 @@ export class StreamingMp4Writer {
   async _append(bytes) {
     await this.writable.write(bytes);
     this.offset += bytes.length;
+  }
+}
+
+// a file in memory, written the same way
+export class MemoryFile {
+  constructor() {
+    this.parts = [];
+    this.size = 0;
+  }
+
+  async write(what) {
+    if (what.type === 'write' && what.position < this.size) {
+      // (over what's there: only ever the start of one piece)
+      let at = 0;
+      const part = this.parts.find(p => { const hit = at === what.position; at += p.length; return hit; });
+      part.set(what.data);
+      return;
+    }
+    const data = what.type === 'write' ? what.data : what;
+    this.parts.push(data);
+    this.size += data.length;
+  }
+
+  async close() {}
+
+  blob(type) {
+    return new Blob(this.parts, { type });
   }
 }

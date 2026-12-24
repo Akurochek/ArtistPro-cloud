@@ -1,5 +1,6 @@
 import { Layer } from './Layer.js';
 import { placeAbove, isClipped } from './LayerStack.js';
+import { soundTicks } from './Sound.js';
 import { ObjectLayer } from './ObjectLayer.js';
 import { setKeepProvider, setPreviewKeepProvider, previewSizeNow, invalidateDisplay } from './Frame.js';
 
@@ -32,6 +33,8 @@ export class LayerManager {
     this.backgroundMode = 'color'; // 'color' | 'image'
     this.backgroundImageBlob = null;
     this.backgroundImageBitmap = null;
+    // sounds under the frames: clips (Sound.js), a new list on every change
+    this.sounds = [];
     this.playing = false;
     // onion skin: null (off) or { side: 'before' | 'after' | 'both', count }
     this.onion = null;
@@ -93,9 +96,14 @@ export class LayerManager {
     return this.layers[this.activeIndex] ?? null;
   }
 
-  // where the longest visible layer ends — a hidden layer doesn't make the
-  // animation longer
+  // where the longest visible layer or the last sound ends — a hidden layer
+  // doesn't make the animation longer
   get autoDuration() {
+    return Math.max(this.drawnDuration, soundTicks(this.sounds));
+  }
+
+  // where the drawings end
+  get drawnDuration() {
     const shown = this.layers.filter(l => l.visible);
     return (shown.length ? shown : this.layers).reduce((max, l) => Math.max(max, l.totalDuration), 1);
   }
@@ -112,7 +120,7 @@ export class LayerManager {
 
   // what the timeline spans: the animation, and any frames past its end
   get timelineLength() {
-    return this.layers.reduce((max, l) => Math.max(max, l.totalDuration), this.totalDuration);
+    return this.layers.reduce((max, l) => Math.max(max, l.totalDuration), Math.max(this.totalDuration, soundTicks(this.sounds)));
   }
 
   getLayer(id) {
