@@ -406,7 +406,13 @@
       const hadVersion = Boolean(navigator.serviceWorker.controller);
       const atHome = () => document.getElementById('homeScreen').style.display !== 'none';
       navigator.serviceWorker.addEventListener('controllerchange', () => {
-        if (hadVersion && atHome()) location.reload();
+        if (!hadVersion || !atHome()) return;
+        // (once: a stuck service worker in Safari kept changing over and
+        // over, and the page reloaded a dozen times in a row)
+        const last = Number(sessionStorage.getItem('artist-reloaded') || 0);
+        if (Date.now() - last < 15000) return;
+        sessionStorage.setItem('artist-reloaded', String(Date.now()));
+        location.reload();
       });
       window.addEventListener('load', () => {
         // (asked every start: is there a newer version)

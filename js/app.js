@@ -23,9 +23,12 @@ function logLoad() {
   });
 }
 
-// the version the page runs (the service worker's — the files come from
-// its cache), logged at the start and once it's known; '?' without one
-function appVersion() {
+// the version of these very files (the same as in sw.js). Not asked of the
+// service worker: Safari can keep a stuck old one over new files
+const VERSION = 'v117';
+
+// what the service worker says it is (for the log), '?' without one
+function workerVersion() {
   const sw = navigator.serviceWorker?.controller;
   if (!sw) return Promise.resolve('?');
   return new Promise(resolve => {
@@ -35,34 +38,38 @@ function appVersion() {
     sw.postMessage('version', [ch.port2]);
   });
 }
-appVersion().then(async version => {
-  dlog('version', { version });
-  // on the home screen too. No service worker yet (the very first start):
-  // the files just came from the network, so the version there is this one
-  if (version === '?') {
-    const sw = await fetch('sw.js', { cache: 'no-store' }).then(r => r.text()).catch(() => '');
-    version = sw.match(/CACHE_NAME = .*(v\d+)/)?.[1] ?? '';
-  }
-  const el = document.getElementById('homeVersion');
-  el.textContent = version;
-  // A newer one on the server: normally it arrives by itself in a few
-  // seconds (index.html). When the browser's update is stuck it never does —
-  // so there's a button for it
-  if (!navigator.serviceWorker?.controller) return;
-  const num = v => Number(String(v).match(/v(\d+)/)?.[1] ?? 0);
-  const look = async () => {
-    const sw = await fetch('sw.js', { cache: 'no-store' }).then(r => (r.ok ? r.text() : '')).catch(() => '');
-    const latest = sw.match(/CACHE_NAME = .*(v\d+)/)?.[1];
-    if (num(latest) <= num(version) || el.querySelector('a')) return;
-    dlog('newer', { version, latest });
+const worker = workerVersion();
+worker.then(w => dlog('version', { version: VERSION, worker: w }));
+
+// A newer one on the server: normally it arrives by itself in a few seconds
+// (index.html). When the browser's update is stuck it never does — so
+// there's a button for it by the version on the home screen
+const versionEl = document.getElementById('homeVersion');
+versionEl.textContent = VERSION;
+async function lookForNewer() {
+  try {
+    // (a stuck service worker from before v116 keeps the answer: out with
+    // it. Only then: done while a new version takes over, it blocked that)
+    const w = Number((await worker).slice(1));
+    if (w < 116) await (await caches.open(`artist-cloud-v${w}`)).delete(new URL('sw.js', location.href).href, { ignoreSearch: true });
+    const res = await fetch('sw.js', { cache: 'no-store' });
+    const latest = res.ok ? (await res.text()).match(/CACHE_NAME = .*(v\d+)/)?.[1] : null;
+    if (!latest || Number(latest.slice(1)) <= Number(VERSION.slice(1)) || versionEl.querySelector('a')) return;
+    dlog('newer', { version: VERSION, latest });
     const a = document.createElement('a');
     a.href = 'update.html';
     a.textContent = `Обновить до ${latest}`;
-    el.append(' · ', a);
-  };
-  look();
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) look(); });
-});
+    versionEl.append(' · ', a);
+  } catch {
+    // offline
+  }
+}
+if (navigator.serviceWorker?.controller) {
+  // (time for it to arrive by itself first)
+  const later = () => setTimeout(lookForNewer, 5000);
+  later();
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) later(); });
+}
 
 let editor = null;
 function loadEditor() {

@@ -1,7 +1,8 @@
 // own prefix: the computer version (artist-cache-*) may share the origin
 const CACHE_PREFIX = 'artist-cloud-';
-// bump with every change: a new version is fetched whole, in the background
-const CACHE_NAME = `${CACHE_PREFIX}v116`;
+// bump with every change, here and in js/app.js (VERSION): a new version is
+// fetched whole, in the background
+const CACHE_NAME = `${CACHE_PREFIX}v117`;
 
 const APP_SHELL = [
   './',
