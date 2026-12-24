@@ -7,6 +7,8 @@
 //     timeline), offset (where in the file it begins), length, total (the
 //     file's own length), volume (1: as is), fadeIn, fadeOut, lane }
 
+import { aacOfMov } from './MovSound.js';
+
 export const RATE = 48000;
 const TICKS = 12; // frames a second
 export const PEAKS_PER_SEC = 120;
@@ -29,9 +31,7 @@ export function loadSound(blob) {
   if (!e) {
     e = { promise: null, buffer: null, peaks: null };
     e.promise = (async () => {
-      const data = await blob.arrayBuffer();
-      // (an offline context: resampled to our rate, no sound device needed)
-      e.buffer = await new OfflineAudioContext(2, 1, RATE).decodeAudioData(data);
+      e.buffer = await decode(blob);
       e.peaks = peaksOf(e.buffer);
       return e;
     })();
@@ -39,6 +39,20 @@ export function loadSound(blob) {
     decoded.set(blob, e);
   }
   return e.promise;
+}
+
+// (an offline context: resampled to our rate, no sound device needed)
+const decodeData = data => new OfflineAudioContext(2, 1, RATE).decodeAudioData(data);
+
+async function decode(blob) {
+  try {
+    return await decodeData(await blob.arrayBuffer());
+  } catch (e) {
+    // (read again: decoding took the bytes away)
+    const aac = aacOfMov(await blob.arrayBuffer());
+    if (!aac) throw e;
+    return decodeData(aac);
+  }
 }
 
 export const soundData = blob => {

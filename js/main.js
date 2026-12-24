@@ -593,7 +593,10 @@ export async function startEditor(choice) {
     showSaveToast('Открываю звук…', 'ok', 60000);
     try {
       let blob = new Blob([await file.arrayBuffer()], { type: file.type });
-      const data = await loadSound(blob).catch(() => { throw new Error('в файле нет звука или формат не поддерживается'); });
+      const data = await loadSound(blob).catch(e => {
+        dlog('sound-error', { type: file.type, msg: String(e?.message || e) });
+        throw new Error(file.type.startsWith('video/') ? 'в этом видео нет звука (или он в незнакомом формате)' : 'формат не поддерживается');
+      });
       const total = data.buffer.duration;
       if (total > MAX_SECONDS) throw new Error(`он слишком длинный, можно до ${MAX_SECONDS / 60} минут`);
       if (total < 0.02) throw new Error('он пустой');
