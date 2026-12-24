@@ -70,13 +70,32 @@ export function invalidateDisplay() {
 // decoding lots of images at once (a timeline full of thumbnails) would
 // spike memory — run at most a couple at a time, urgent ones (the frame the
 // user is looking at) first.
+// While playing, a job is due at a tick (its priority). One whose tick has
+// gone by is given up — done in order, a phone that fell behind once would
+// decode only pictures nobody needs any more, and never catch up.
+let playTick = null; // the tick shown now, null: not playing
+export function setPlayTick(t) {
+  playTick = t;
+}
+
+const late = () => Object.assign(new Error('кадр уже прошёл'), { late: true });
+
 function makeLimiter(max) {
   let active = 0;
   const queue = [];
   const next = () => {
     if (active >= max || !queue.length) return;
     active++;
-    const { fn, resolve, reject } = queue.shift();
+    let job = queue.shift();
+    while (playTick !== null && job.p >= 0 && job.p < playTick) {
+      job.reject(late());
+      job = queue.shift();
+      if (!job) {
+        active--;
+        return;
+      }
+    }
+    const { fn, resolve, reject } = job;
     Promise.resolve().then(fn).then(resolve, reject).finally(() => {
       active--;
       next();
@@ -85,7 +104,7 @@ function makeLimiter(max) {
   // urgent: first in line; else priority (lower sooner — e.g. how many
   // frames ahead it's needed), in order of asking among equals
   return (fn, urgent = false, priority = 1e9) => new Promise((resolve, reject) => {
-    const job = { fn, resolve, reject, p: urgent ? -1 : priority };
+    const job = { fn, resolve, reject, p: !urgent ? priority : playTick ?? -1 };
     let i = queue.length;
     while (i > 0 && queue[i - 1].p > job.p) i--;
     queue.splice(i, 0, job);
@@ -99,7 +118,7 @@ const decodeLimit = makeLimiter(tilePoolSize() + 1); // (the tile pictures are r
 // (thumbnails) or 'high' (playback previews — Safari's 'low' is nearly
 // unsmoothed: jagged lines that crawl from frame to frame)
 // base: for a tile kept as a difference, the tile it's the difference from
-function decodeBlob(blob, size = null, urgent = false, quality = 'low', base = null) {
+function decodeBlob(blob, size = null, urgent = false, quality = 'low', base = null, priority = 1e9) {
   return decodeLimit(async () => {
     // the app's own format: unpacked on the background thread
     if (blob.type === TILE_TYPE) {
@@ -123,7 +142,7 @@ function decodeBlob(blob, size = null, urgent = false, quality = 'low', base = n
       }
     }
     return createImageBitmap(blob);
-  }, urgent);
+  }, urgent, priority);
 }
 
 // Safari counts a canvas against its (hard, per-page) canvas memory limit
@@ -201,14 +220,14 @@ const sharedTiles = new Map(); // picture key (BlobKey) -> { key, canvas, users 
 const decoding = new Map(); // picture key -> Promise of its entry
 
 // the decoded picture of blob, shared — the caller holds one use of it
-async function shareDecoded(blob, urgent, base = null) {
+async function shareDecoded(blob, urgent, base = null, priority = 1e9) {
   const key = await pictureKey(blob, base);
   let entry = sharedTiles.get(key);
   if (!entry) {
     let p = decoding.get(key);
     if (!p) {
       p = (async () => {
-        const bitmap = await decodeBlob(blob, null, urgent, 'low', base);
+        const bitmap = await decodeBlob(blob, null, urgent, 'low', base, priority);
         const canvas = newTileCanvas();
         canvas.getContext('2d').drawImage(bitmap, 0, 0);
         bitmap.close?.();
@@ -279,7 +298,8 @@ export function dropAllPreviews() {
 // playing from previews: the full frames decoded before are let go (those
 // not pinned), so they don't sit in memory next to the previews
 export function releaseFullFrames() {
-  for (const f of [...resident]) if (!f.isKept()) f.evict();
+  const kept = new Set(keepProvider());
+  for (const f of [...resident]) if (!f.pins && !(f.attached && kept.has(f))) f.evict();
 }
 
 export function previewSizeNow() {
@@ -342,7 +362,7 @@ async function sharePreview(blob, size, urgent, base = null, priority = 1e9) {
           bitmap.close?.();
         } else {
           const mid = Math.min(TILE, size * 2);
-          const bitmap = await decodeBlob(blob, { width: mid, height: mid }, urgent, 'high', base);
+          const bitmap = await decodeBlob(blob, { width: mid, height: mid }, urgent, 'high', base, priority);
           canvas = previewKeepingLines(bitmap, size);
           bitmap.close?.();
         }
@@ -413,13 +433,20 @@ export function rectFromExtent(owner, e) {
   return { x: e.x / owner.pixelWidth, y: e.y / owner.pixelHeight, w: e.w / owner.pixelWidth, h: e.h / owner.pixelHeight };
 }
 
+// goes up whenever some layer's frames or their lengths change — so what's
+// worked out from them (Layer.times, the undo snapshots) is worked out again
+// only then: an hour is tens of thousands of frames a layer
+let layoutClock = 0;
+export const layoutNow = () => layoutClock;
+export const layoutChanged = () => { layoutClock++; };
+
 export class Frame {
   // owner supplies pixelWidth / pixelHeight / dpr / encoding (the Layer).
   // blob + extent (layer pixels, the camera if omitted): a single image
   // covering that rect (see "legacy" above)
   constructor(owner, duration = 1, blob = null, extent = null) {
     this.owner = owner;
-    this.duration = duration;
+    this._duration = duration;
     this.legacy = blob ? { blob, extent: extent ?? { x: 0, y: 0, w: owner.pixelWidth, h: owner.pixelHeight } } : null;
     this.tiles = new Map(); // "tx,ty" -> { tx, ty, canvas, blob, dirty, v }
     this.resident = false;
@@ -439,6 +466,17 @@ export class Frame {
     // bucket stops at, never exported) — see guideFrame()
     this.guide = null;
     this.isGuide = false;
+  }
+
+  // ticks
+  get duration() {
+    return this._duration;
+  }
+
+  set duration(d) {
+    if (d === this._duration) return;
+    this._duration = d;
+    layoutChanged();
   }
 
   // the frame's fill borders; created on demand
@@ -542,13 +580,14 @@ export class Frame {
     scheduleEnforce();
   }
 
-  load(urgent = false) {
+  // priority: as in loadPreview
+  load(urgent = false, priority = 1e9) {
     if (this.ensureResident()) return Promise.resolve(true);
     if (!this._loading) {
       this._loading = (async () => {
         if (this.legacy && this.tiles.size === 0) {
           const { blob, extent: e } = this.legacy;
-          const bitmap = await decodeBlob(blob, null, urgent);
+          const bitmap = await decodeBlob(blob, null, urgent, 'low', null, priority);
           if (this.legacy?.blob === blob && this.tiles.size === 0) {
             const { tx0, ty0, tx1, ty1 } = tileRange(e);
             for (let ty = ty0; ty <= ty1; ty++) {
@@ -563,17 +602,25 @@ export class Frame {
           }
           bitmap.close?.();
         }
-        await Promise.all([...this.tiles.values()].map(async t => {
+        const got = [];
+        const results = await Promise.allSettled([...this.tiles.values()].map(async t => {
           if (t.canvas || !t.blob) return;
           const blob = t.blob;
-          const entry = await shareDecoded(blob, urgent, t.base ?? null);
+          const entry = await shareDecoded(blob, urgent, t.base ?? null, priority);
           if (!t.canvas && t.blob === blob && this.tiles.get(keyOf(t.tx, t.ty)) === t) {
             t.canvas = entry.canvas;
             t.shared = entry;
+            got.push(t);
           } else {
             unuse(entry);
           }
         }));
+        const failed = results.find(r => r.status === 'rejected');
+        if (failed) {
+          // (some of it decoded: not kept, nothing would ever let go of it)
+          if (!this.resident) for (const t of got) if (t.shared) dropCanvas(t);
+          throw failed.reason;
+        }
         this._loading = null;
         if (!this.resident) this._becomeResident();
         invalidate();
@@ -828,7 +875,7 @@ export class Frame {
       if (this.legacy && this.tiles.size === 0) {
         // one image over a rect: decoded small once, cut into tile previews
         const { blob, extent: e } = this.legacy;
-        const bitmap = await decodeBlob(blob, { width: Math.max(1, Math.round(e.w * k)), height: Math.max(1, Math.round(e.h * k)) }, urgent, 'high');
+        const bitmap = await decodeBlob(blob, { width: Math.max(1, Math.round(e.w * k)), height: Math.max(1, Math.round(e.h * k)) }, urgent, 'high', null, priority);
         const { tx0, ty0, tx1, ty1 } = tileRange(e);
         for (let ty = ty0; ty <= ty1; ty++) {
           for (let tx = tx0; tx <= tx1; tx++) {
@@ -842,7 +889,7 @@ export class Frame {
         }
         bitmap.close?.();
       } else {
-        await Promise.all([...this.tiles.values()].map(async t => {
+        const results = await Promise.allSettled([...this.tiles.values()].map(async t => {
           if (t.blob && !t.dirty) {
             const entry = await sharePreview(t.blob, size, urgent, t.base ?? null, priority);
             tiles.push({ tx: t.tx, ty: t.ty, canvas: entry.canvas, entry });
@@ -851,6 +898,11 @@ export class Frame {
             tiles.push({ tx: t.tx, ty: t.ty, canvas, entry: { key: null, canvas, users: 1 } });
           }
         }));
+        const failed = results.find(r => r.status === 'rejected');
+        if (failed) {
+          for (const t of tiles) (t.entry.key ? unusePreview(t.entry) : releaseCanvas(t.canvas));
+          throw failed.reason;
+        }
       }
       // stopped meanwhile, or another size by now: not wanted
       if (previewSize !== size) {
@@ -1060,7 +1112,9 @@ async function enforceBudget() {
   enforcing = true;
   try {
     if (residentBytes() <= MEMORY_BUDGET_BYTES) return;
-    const candidates = [...resident].filter(f => !f.isKept()).sort((a, b) => a.lastUsed - b.lastUsed);
+    // (what must stay is worked out once, not for every frame)
+    const kept = new Set(keepProvider());
+    const candidates = [...resident].filter(f => !f.pins && !(f.attached && kept.has(f))).sort((a, b) => a.lastUsed - b.lastUsed);
     for (const f of candidates) {
       // (a frame whose pictures other frames share frees less, or nothing)
       if (residentBytes() <= MEMORY_BUDGET_BYTES) break;

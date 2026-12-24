@@ -46,20 +46,25 @@ export function serializeLayers(layerManager) {
     const frames = new Array(layer.frames.length);
     const changed = [];
     layer.frames.forEach((frame, i) => {
-      const m = motionIndex.has(frame.motion) ? `${motionIndex.get(frame.motion)}:${frame.version !== frame.motionVersion}` : '';
-      const sig = `${frame.version}|${frame.guide ? frame.guide.version : -1}|${frame.duration}|${m}|${frame.gap && frame.isBlank ? 1 : 0}`;
       const c = frame._saved;
-      // (just opened: the record it was made from, while it's unchanged)
-      if (c?.opened && c.v === frame.version && c.gv === (frame.guide ? frame.guide.version : -1) && c.d === frame.duration) {
-        c.sig = sig;
-        c.opened = false;
+      const m = frame.motion && motionIndex.has(frame.motion) ? `${motionIndex.get(frame.motion)}:${frame.version !== frame.motionVersion}` : '';
+      // (nothing about it changed since it was saved: most of them)
+      const g = frame.guide ? frame.guide.version : -1;
+      const gap = frame.gap && frame.isBlank;
+      if (c && !c.opened && c.v === frame.version && c.gv === g && c.d === frame.duration && c.m === m && c.gap === gap && !frame.dirty && !frame.guide?.dirty) {
+        frames[i] = c.rec;
+        return;
       }
-      if (c && c.sig === sig && !frame.dirty && !frame.guide?.dirty) frames[i] = c.rec;
-      else changed.push([frame, i, sig]);
+      const sig = { v: frame.version, gv: g, d: frame.duration, m, gap };
+      // (just opened: the record it was made from, while it's unchanged)
+      if (c?.opened && c.v === sig.v && c.gv === g && c.d === sig.d && !frame.dirty && !frame.guide?.dirty) {
+        frame._saved = { ...sig, rec: c.rec };
+        frames[i] = c.rec;
+      } else changed.push([frame, i, sig]);
     });
     await Promise.all(changed.map(async ([frame, i, sig]) => {
       const rec = await recordOf(frame);
-      if (!frame.dirty && !frame.guide?.dirty) frame._saved = { sig, rec };
+      if (!frame.dirty && !frame.guide?.dirty) frame._saved = { ...sig, rec };
       frames[i] = rec;
     }));
     async function recordOf(frame) {

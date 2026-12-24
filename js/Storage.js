@@ -123,11 +123,13 @@ export async function getProject(id) {
   const req = tx.objectStore(STORE).get(id);
   let got = null;
   let record = null;
+  let lengths = null; // chunk key -> its frames
   req.onsuccess = () => {
     if (!req.result) return;
     // its layers' frames first (stored apart, a chunk at a time), then the pictures
-    readChunks(tx, req.result, rec => {
+    readChunks(tx, req.result, (rec, chunks) => {
       record = rec;
+      lengths = chunks;
       const keys = new Set();
       eachRef(rec, k => keys.add(k));
       got = readBlobs(tx, keys);
@@ -143,10 +145,11 @@ export async function getProject(id) {
   out.layers?.forEach((l, i) => {
     const keys = req.result.layers?.[i]?.chunks;
     if (!keys || !Array.isArray(l.frames)) return;
-    keys.forEach((key, c) => {
-      const frames = l.frames.slice(c * CHUNK, (c + 1) * CHUNK);
+    let at = 0;
+    for (const key of keys) {
+      const frames = l.frames.slice(at, at += lengths?.get(key)?.length ?? 0);
       if (frames.length) chunkMemo.set(frames[0], { frames, key });
-    });
+    }
   });
   return out;
 }
@@ -174,7 +177,7 @@ function readChunks(tx, rec, then) {
           const { chunks: list, ...rest } = l;
           return { ...rest, frames: list.flatMap(k => chunks.get(k) ?? []) };
         }),
-      });
+      }, chunks);
     };
   }
 }
@@ -185,11 +188,42 @@ function readChunks(tx, rec, then) {
 // looking inside it
 const chunkMemo = new WeakMap();
 
-function chunkKnown(frames) {
-  const m = chunkMemo.get(frames[0]);
-  if (!m || m.frames.length !== frames.length) return null;
-  for (let i = 0; i < frames.length; i++) if (m.frames[i] !== frames[i]) return null;
-  return m.key;
+// the stored chunk whose frames are exactly those from `at` on, or null
+function chunkAt(frames, at) {
+  const m = chunkMemo.get(frames[at]);
+  if (!m || at + m.frames.length > frames.length) return null;
+  for (let i = 0; i < m.frames.length; i++) if (m.frames[i] !== frames[at + i]) return null;
+  return m;
+}
+
+// a layer's frames as chunks [{ frames, key }] (key null: still to store).
+// The stored ones are found wherever they are now — a frame added near the
+// start moves an hour's worth of others, and only the chunk it went into is
+// written again
+function chunksOf(frames) {
+  const list = [];
+  let from = 0; // of what isn't stored
+  const flush = to => {
+    for (; from < to; from += CHUNK) list.push({ frames: frames.slice(from, Math.min(to, from + CHUNK)), key: null });
+    from = to;
+  };
+  for (let i = 0; i < frames.length;) {
+    const m = chunkAt(frames, i);
+    if (!m) {
+      i++;
+      continue;
+    }
+    flush(i);
+    list.push({ frames: m.frames, key: m.key });
+    from = i += m.frames.length;
+  }
+  flush(frames.length);
+  // (after very many small changes: too many little ones, cut anew)
+  if (list.length <= 32 + (2 * frames.length) / CHUNK) return list;
+  list.length = 0;
+  from = 0;
+  flush(frames.length);
+  return list;
 }
 
 // saves the record; returns its id (new or existing). Only pictures not
@@ -199,14 +233,8 @@ export async function putProject(record) {
   const fresh = []; // { frames, key: null } still to store
   const layerChunks = (record.layers ?? []).map(layer => {
     if (!Array.isArray(layer.frames) || !layer.frames.length || layer.kind === 'object') return null;
-    const list = [];
-    for (let i = 0; i < layer.frames.length; i += CHUNK) {
-      const frames = layer.frames.slice(i, i + CHUNK);
-      const known = chunkKnown(frames);
-      const c = { frames, key: known };
-      if (!known) fresh.push(c);
-      list.push(c);
-    }
+    const list = chunksOf(layer.frames);
+    for (const c of list) if (!c.key) fresh.push(c);
     return list;
   });
   const top = {

@@ -1,4 +1,4 @@
-import { Frame, invalidateDisplay, previewSizeNow } from './Frame.js';
+import { Frame, invalidateDisplay, previewSizeNow, layoutNow, layoutChanged } from './Frame.js';
 
 let nextId = 1;
 
@@ -68,7 +68,19 @@ export class Layer {
 
   // the tick its last frame ends at
   get totalDuration() {
-    return this.frames.reduce((sum, f) => sum + f.duration, this.start);
+    const { ends } = this.times;
+    return this.start + (ends.length ? ends[ends.length - 1] : 0);
+  }
+
+  // where each frame ends, in ticks from the layer's start: { frames, ends }
+  // (kept until a layer's frames change)
+  get times() {
+    const c = this._times;
+    if (c && c.at === layoutNow() && c.frames === this.frames && c.ends.length === this.frames.length) return c;
+    const ends = new Float64Array(this.frames.length);
+    let t = 0;
+    for (let i = 0; i < ends.length; i++) ends[i] = t += this.frames[i].duration;
+    return (this._times = { at: layoutNow(), frames: this.frames, ends });
   }
 
   get currentFrame() {
@@ -89,12 +101,18 @@ export class Layer {
   // simply empty (the whole animation loops at the longest layer's end)
   frameIndexAtTime(t) {
     if (t < this.start) return -1;
-    let local = t - this.start;
-    for (let i = 0; i < this.frames.length; i++) {
-      if (local < this.frames[i].duration) return i;
-      local -= this.frames[i].duration;
+    const local = t - this.start;
+    const { ends } = this.times;
+    if (!ends.length || local >= ends[ends.length - 1]) return -1;
+    // the first that ends after it
+    let lo = 0;
+    let hi = ends.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (ends[mid] > local) hi = mid;
+      else lo = mid + 1;
     }
-    return -1;
+    return lo;
   }
 
   // shows the frame at time t — or nothing, past the layer's end (`ended`:
@@ -143,7 +161,7 @@ export class Layer {
       this.shownFrame = frame;
       invalidateDisplay();
       this.onFrameReady?.(this, frame);
-    }, e => console.error('Не удалось загрузить кадр', e));
+    }, e => { if (!e?.late) console.error('Не удалось загрузить кадр', e); });
   }
 
   // frames that must stay decoded: the current one, while playing the next
@@ -163,16 +181,17 @@ export class Layer {
   neighbours(t, count) {
     const before = [];
     const after = [];
-    let at = this.start;
-    for (const frame of this.frames) {
-      const end = at + frame.duration;
-      if (!frame.isBlank) {
-        if (end <= t) before.unshift({ frame });
-        else if (at > t) after.push({ frame });
-      }
-      at = end;
+    const { ends } = this.times;
+    const n = ends.length;
+    // the frame at t (n: past them all; before the layer's start: none)
+    const at = t < this.start ? -1 : this.frameIndexAtTime(t);
+    for (let i = at < 0 ? (t < this.start ? -1 : n - 1) : at - 1; i >= 0 && before.length < count; i--) {
+      if (!this.frames[i].isBlank) before.push({ frame: this.frames[i] });
     }
-    return { before: before.slice(0, count), after: after.slice(0, count) };
+    for (let i = at < 0 ? (t < this.start ? 0 : n) : at + 1; i < n && after.length < count; i++) {
+      if (!this.frames[i].isBlank) after.push({ frame: this.frames[i] });
+    }
+    return { before, after };
   }
 
   prefetch(playing) {
@@ -191,6 +210,7 @@ export class Layer {
   insertFrame(index, duration = 1) {
     const frame = new Frame(this, duration);
     this.frames.splice(index, 0, frame);
+    layoutChanged();
     return frame;
   }
 
@@ -199,6 +219,7 @@ export class Layer {
   insertFrameObject(index, frame) {
     frame.attach();
     this.frames.splice(index, 0, frame);
+    layoutChanged();
     this._syncDisplay();
   }
 
@@ -211,11 +232,13 @@ export class Layer {
     for (const f of frames) if (!had.has(f)) f.attach();
     this.start = start;
     this.frames = frames;
+    layoutChanged();
   }
 
   replaceFrames(frames) {
     for (const f of this.frames) f.release();
     this.frames = frames;
+    layoutChanged();
     this.currentFrameIndex = 0;
     this._syncDisplay();
   }
@@ -224,6 +247,7 @@ export class Layer {
     if (fromIndex === toIndex || !this.frames[fromIndex]) return;
     const [frame] = this.frames.splice(fromIndex, 1);
     this.frames.splice(toIndex, 0, frame);
+    layoutChanged();
 
     // keep pointing at the same physical frame, since its array position moved
     if (this.currentFrameIndex === fromIndex) {
@@ -239,6 +263,7 @@ export class Layer {
   removeFrame(index) {
     if (this.frames.length <= 1) return null;
     const [frame] = this.frames.splice(index, 1);
+    layoutChanged();
     if (this.currentFrameIndex >= this.frames.length) {
       this.currentFrameIndex = this.frames.length - 1;
     }

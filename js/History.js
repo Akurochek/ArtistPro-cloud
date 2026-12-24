@@ -1,4 +1,4 @@
-import { releaseCanvas, tileRange, TILE } from './Frame.js';
+import { releaseCanvas, tileRange, TILE, layoutNow } from './Frame.js';
 
 // Undo keeps tiles: before an edit draws anywhere, the tool calls
 // touch(rect) and every tile of that rect not saved yet is copied (or
@@ -53,13 +53,31 @@ function releaseEntry(entry) {
 // shown / hidden, a frame made longer, the background…) is undone by
 // putting the last one back.
 
+// A layer's frames and their lengths as they are now — the very same lists
+// while nothing in them changed (an hour's are megabytes, and every undo
+// step holds them)
+const lists = new WeakMap(); // Layer -> { at, frames, durations }
+function listsOf(layer) {
+  const c = lists.get(layer);
+  if (c && c.at === layoutNow() && c.live === layer.frames && c.frames.length === layer.frames.length) return c;
+  const live = layer.frames;
+  const same = c && c.frames.length === live.length && live.every((f, i) => f === c.frames[i]);
+  const now = {
+    at: layoutNow(), live,
+    frames: same ? c.frames : live.slice(),
+    durations: same && live.every((f, i) => f.duration === c.durations[i]) ? c.durations : live.map(f => f.duration),
+  };
+  lists.set(layer, now);
+  return now;
+}
+
 export function snapshotProject(lm) {
   return {
     layers: lm.layers.slice(),
     props: lm.layers.map(l => ({
       name: l.name, visible: l.visible, opacity: l.opacity, tint: l.tint ?? null, clip: l.clip, blend: l.blend, start: l.start,
-      frames: l.kind === 'object' ? null : l.frames.slice(),
-      durations: l.kind === 'object' ? null : l.frames.map(f => f.duration),
+      frames: l.kind === 'object' ? null : listsOf(l).frames,
+      durations: l.kind === 'object' ? null : listsOf(l).durations,
     })),
     activeId: lm.activeLayer?.id ?? null,
     endTime: lm.endTime, startTime: lm.startTime,
@@ -79,7 +97,7 @@ export function sameProject(a, b) {
     const p = a.props[i];
     const q = b.props[i];
     if (p.name !== q.name || p.visible !== q.visible || p.opacity !== q.opacity || p.tint !== q.tint || p.clip !== q.clip || p.blend !== q.blend || p.start !== q.start) return false;
-    if (!p.frames) continue;
+    if (!p.frames || (p.frames === q.frames && p.durations === q.durations)) continue;
     if (p.frames.length !== q.frames.length) return false;
     for (let k = 0; k < p.frames.length; k++) if (p.frames[k] !== q.frames[k] || p.durations[k] !== q.durations[k]) return false;
   }

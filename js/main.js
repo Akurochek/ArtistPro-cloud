@@ -18,7 +18,7 @@ import { pathBoundingBox, extractRegions, clearMaskArea, clearMaskOnContext, reg
 import { putProject, detachBlobs } from './Storage.js';
 import { serializeLayers, restoreLayers, makeThumbnail } from './ProjectLayers.js';
 import { fitLayerPixels } from './ProjectFormat.js';
-import { Frame, encodeCanvas, releaseCanvas, residentStats, isTransparent, newTileCanvas, tileRange, setPreviewSize, previewSizeNow, dropAllPreviews, releaseFullFrames, TILE, decodeImage } from './Frame.js';
+import { Frame, encodeCanvas, releaseCanvas, residentStats, isTransparent, newTileCanvas, tileRange, setPreviewSize, setPlayTick, previewSizeNow, dropAllPreviews, releaseFullFrames, TILE, decodeImage } from './Frame.js';
 import { Timeline } from './Timeline.js';
 import { openExportDialog, showExportProgress, updateExportProgress, hideExportDialog, askToShare } from './ExportDialog.js';
 import { openBackgroundDialog } from './BackgroundDialog.js';
@@ -207,7 +207,9 @@ export async function startEditor(choice) {
       const id = a.layers[i].id;
       if (p.opacity !== q.opacity) kinds.add(`opacity:${id}`);
       if (p.tint !== q.tint) kinds.add(`tint:${id}`);
-      if (p.durations && (p.frames.length !== q.frames.length || p.frames.some((f, k) => f !== q.frames[k]))) kinds.add('frames');
+      if (p.frames === q.frames && p.durations === q.durations) {
+        // (the same lists: nothing changed in them)
+      } else if (p.durations && (p.frames.length !== q.frames.length || p.frames.some((f, k) => f !== q.frames[k]))) kinds.add('frames');
       else if (p.durations && p.durations.some((d, k) => d !== q.durations[k])) kinds.add(`dur:${id}`);
       if (p.visible !== q.visible || p.name !== q.name || p.start !== q.start || p.clip !== q.clip || p.blend !== q.blend) kinds.add('other');
     });
@@ -2936,6 +2938,7 @@ export async function startEditor(choice) {
     // back to full frames: every layer's frame decoded again — its preview
     // shown till then (Display) — and the previews dropped once they all are
     const wasPreview = previewSizeNow();
+    setPlayTick(null); // (nothing is late any more)
     setPreviewSize(0);
     if (wasPreview) {
       const loads = [];
@@ -3467,6 +3470,7 @@ export async function startEditor(choice) {
       const first = layerManager.firstTick;
       goTo(next >= layerManager.totalDuration || next < first ? first : next);
     }, 1000 / 12);
+    let lateTicks = 0;
     function goTo(tick) {
       const tt = performance.now();
       // how late the tick came (should be every 83 ms)
@@ -3478,10 +3482,23 @@ export async function startEditor(choice) {
       timeline.followPlayhead();
       perfAdd('play-tick', performance.now() - tt);
       // layers whose frame isn't decoded yet: shown late / stale this tick
-      perfAdd('play-miss', layerManager.layers.filter(l => {
+      const missed = layerManager.layers.filter(l => {
         const f = l.visible && !l.ended ? l.currentFrame : null;
         return f && !f.isBlank && !(previewSizeNow() ? f.previewReady : f.resident);
-      }).length);
+      }).length;
+      perfAdd('play-miss', missed);
+      // the phone can't keep up with this many layers (late in most of the
+      // last ticks): smaller pictures, a quarter of the work — a softer
+      // look, but it moves. Till the playback stops
+      lateTicks = missed ? lateTicks + 1 : Math.max(0, lateTicks - 2);
+      const smaller = (previewSizeNow() || TILE) / 2;
+      if (lateTicks >= 8 && smaller >= 128) {
+        lateTicks = -8; // (time for the new ones to come)
+        dlog('play-smaller', { size: smaller, missed });
+        setPreviewSize(smaller);
+        layerManager.setPlayhead(tick);
+        releaseFullFrames();
+      }
     }
     updateObjectBar(); // (no object guides while playing)
   });

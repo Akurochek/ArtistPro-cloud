@@ -2,7 +2,7 @@ import { Layer } from './Layer.js';
 import { placeAbove, isClipped } from './LayerStack.js';
 import { soundTicks } from './Sound.js';
 import { ObjectLayer } from './ObjectLayer.js';
-import { setKeepProvider, setPreviewKeepProvider, previewSizeNow, invalidateDisplay } from './Frame.js';
+import { setKeepProvider, setPreviewKeepProvider, setPlayTick, previewSizeNow, invalidateDisplay } from './Frame.js';
 
 // mirrors CSS background-size:cover — scales img to fill dw x dh, cropping
 // whichever axis overflows, centered. Keeps the offscreen export/thumbnail
@@ -300,24 +300,28 @@ export class LayerManager {
   // where drawing makes a frame); playback does its own looping
   setPlayhead(t) {
     this.playhead = Math.max(0, Math.round(t) || 0);
+    setPlayTick(this.playing ? this.playhead : null);
     for (const layer of this.layers) layer.syncToTime(this.playhead);
     // previews ahead while playing: the soonest needed first across all the
     // layers — layer by layer, with many layers the last ones' next frames
     // waited behind the first ones' far-off ones
-    if (this.playing && previewSizeNow()) {
+    if (this.playing) {
+      const small = previewSizeNow() > 0;
       // each one by the tick it's needed at (a fixed deadline: what was asked
       // for long ago comes before what's asked for now but needed later)
       for (const layer of this.layers) {
         if (layer.kind === 'object') continue;
         let at = this.playhead;
         for (const f of layer.keepFrames(true)) {
-          if (!f.previewReady && !f.isBlank) f.loadPreview(false, at).catch(() => {});
+          if (small) {
+            if (!f.previewReady && !f.isBlank) f.loadPreview(false, at).catch(() => {});
+          } else if (!f.resident && !f.isBlank) f.load(false, at).then(() => layer.onFrameReady?.(layer, f), () => {});
           at += f.duration;
         }
       }
       return;
     }
-    for (const layer of this.layers) layer.prefetch(this.playing);
+    for (const layer of this.layers) layer.prefetch(false);
     this.prefetchOnion();
   }
 }
