@@ -159,6 +159,16 @@ export async function startEditor(choice) {
   // placement preview sits in it. The drawing itself is painted by Display
   // onto one screen-sized canvas: the drawing area has no edge.
   let onionEnabled = false;
+  // which frames it shows, as left the last time on this phone
+  const ONION_KEY = 'artist-onion';
+  const onionLook = { side: 'both', count: 1 };
+  try {
+    const o = JSON.parse(localStorage.getItem(ONION_KEY) || '{}');
+    if (['before', 'both', 'after'].includes(o.side)) onionLook.side = o.side;
+    if ([1, 2, 3].includes(o.count)) onionLook.count = o.count;
+  } catch {
+    // the defaults
+  }
   let playTimer = null;
   let guidesVisible = true;
   const display = new Display({
@@ -167,7 +177,6 @@ export async function startEditor(choice) {
     view,
     docWidth,
     docHeight,
-    getOnion: () => onionEnabled && !playTimer,
     getGuides: () => guidesVisible && !playTimer,
   });
 
@@ -641,8 +650,8 @@ export async function startEditor(choice) {
   function renderOnionSkin() {
     updateMotionBtn();
     updateObjectBar();
-    layerManager.onion = onionEnabled;
-    if (onionEnabled && !playTimer) for (const layer of layerManager.layers) layer.prefetch(false, true);
+    layerManager.onion = onionEnabled ? onionLook : null;
+    layerManager.prefetchOnion();
     display.invalidate();
   }
 
@@ -3314,8 +3323,45 @@ export async function startEditor(choice) {
   setLayerColors(colorsOn);
   layerColorsBtn.addEventListener('click', () => setLayerColors(!layerManager.tintsShown));
 
+  // turned on, the button shows what to show right over it; a touch
+  // anywhere else puts that away
+  const onionMenu = document.getElementById('onionMenu');
+  function openOnionMenu(open) {
+    if (open) {
+      const app = document.getElementById('app').getBoundingClientRect();
+      const btn = onionBtn.getBoundingClientRect();
+      onionMenu.style.bottom = `${Math.round(app.bottom - btn.top + 8)}px`;
+      onionMenu.style.left = `${Math.round(Math.max(8, btn.left - app.left - 44))}px`;
+    }
+    onionMenu.classList.toggle('open', open);
+  }
+  function showOnionLook() {
+    for (const b of onionMenu.querySelectorAll('button')) {
+      const on = b.dataset.side ? b.dataset.side === onionLook.side : Number(b.dataset.count) === onionLook.count;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', String(on));
+    }
+  }
+  onionMenu.addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.side) onionLook.side = b.dataset.side;
+    else onionLook.count = Number(b.dataset.count);
+    try {
+      localStorage.setItem(ONION_KEY, JSON.stringify(onionLook));
+    } catch {
+      // not remembered — still applies now
+    }
+    showOnionLook();
+    renderOnionSkin();
+  });
+  showOnionLook();
+  document.addEventListener('pointerdown', e => {
+    if (onionMenu.classList.contains('open') && !e.target.closest('#onionMenu, #onionBtn')) openOnionMenu(false);
+  }, true);
   onionBtn.addEventListener('click', () => {
     setOnion(!onionEnabled);
+    openOnionMenu(onionEnabled);
   });
 
   // ---- frames keep their place in time: deleting one leaves an empty

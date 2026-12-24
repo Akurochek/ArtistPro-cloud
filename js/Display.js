@@ -15,23 +15,21 @@ import { paintLayers, StackPads } from './LayerStack.js';
 // the joined tiles' picture, at most (pixels; 4 bytes each)
 const JOINED_MAX = 4e6;
 const OUTSIDE_VEIL = 'rgba(20, 20, 20, 0.45)';
-// onion skin: the previous frame in blue, the next one in red — each drawn
-// as a flat tint of its shapes, so it reads as a guide, not as artwork
-const ONION = [
-  { delta: -1, color: '#2563eb', alpha: 0.4 },
-  { delta: 1, color: '#e11d48', alpha: 0.35 },
-];
+// onion skin: what was before in blue, what comes after in red — each drawn
+// as a flat tint of its shapes, so it reads as a guide, not as artwork; the
+// further away, the fainter
+const ONION_COLOR = { before: '#2563eb', after: '#e11d48' };
+const ONION_ALPHA = [0.42, 0.26, 0.16];
 
 export class Display {
-  // view: ViewTransform; getOnion(): onion skin on (and not playing);
+  // view: ViewTransform;
   // getGuides(): fill borders shown
-  constructor({ wrap, layerManager, view, docWidth, docHeight, getOnion, getGuides }) {
+  constructor({ wrap, layerManager, view, docWidth, docHeight, getGuides }) {
     this.wrap = wrap;
     this.layerManager = layerManager;
     this.view = view;
     this.docWidth = docWidth;
     this.docHeight = docHeight;
-    this.getOnion = getOnion;
     this.getGuides = getGuides;
 
     this.canvas = document.createElement('canvas');
@@ -308,12 +306,21 @@ export class Display {
 
     // onion skin: the selected layer's neighbouring frames only (with
     // every layer's, other layers looked see-through over each other) —
-    // over every layer, so nothing above hides it
-    const onionLayer = lm.activeLayer;
-    if (this.getOnion?.() && onionLayer?.visible && !onionLayer.ended) {
-      for (const { delta, color, alpha } of ONION) {
-        const frame = onionLayer.frames[onionLayer.currentFrameIndex + delta];
-        if (frame) this._drawLayer(ctx, onionLayer, frame, vis, alpha * onionLayer.opacity, color);
+    // over every layer, so nothing above hides it. The layer's own opacity
+    // doesn't count: a guide has to be seen
+    const ghosts = lm.onionNow();
+    if (ghosts) {
+      const layer = lm.activeLayer;
+      // (a video's frames are whole pictures: tinted, they'd be solid colour)
+      const whole = layer.encoding === 'jpeg';
+      for (let k = ONION_ALPHA.length - 1; k >= 0; k--) {
+        for (const side of ['after', 'before']) {
+          const g = ghosts[side][k];
+          if (!g) continue;
+          const color = whole ? null : ONION_COLOR[side];
+          if (g.frame) this._drawLayer(ctx, layer, g.frame, vis, ONION_ALPHA[k], color);
+          else this._paint(ctx, ONION_ALPHA[k], color, false, c => layer.drawAt(c, g.tick));
+        }
       }
     }
 

@@ -142,6 +142,14 @@ export class ObjectLayer extends Layer {
 
   prefetch() {}
 
+  // onion skin: where it is at its keys before and after
+  neighbours(t, count) {
+    return {
+      before: this.keys.filter(k => k.t < t).reverse().slice(0, count).map(k => ({ tick: k.t })),
+      after: this.keys.filter(k => k.t > t).slice(0, count).map(k => ({ tick: k.t })),
+    };
+  }
+
   clear() {}
 
   release() {

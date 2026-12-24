@@ -147,25 +147,42 @@ export class Layer {
   }
 
   // frames that must stay decoded: the current one, while playing the next
-  // few, and with onion skin on its neighbours
-  keepFrames(playing, onion = false) {
+  // few (onion skin's: LayerManager.onionFrames)
+  keepFrames(playing) {
     const i = this.currentFrameIndex;
     const n = this.frames.length;
-    const ahead = playing ? (previewSizeNow() ? PREVIEW_LOOKAHEAD : PLAYBACK_LOOKAHEAD) : onion ? 1 : 0;
+    const ahead = playing ? (previewSizeNow() ? PREVIEW_LOOKAHEAD : PLAYBACK_LOOKAHEAD) : 0;
     const keep = [];
-    if (onion && i > 0) keep.push(this.frames[i - 1]);
     for (let k = 0; k <= ahead && k < n; k++) keep.push(this.frames[(i + k) % n]);
     return keep;
   }
 
-  prefetch(playing, onion = false) {
+  // onion skin at tick t: the drawings before and after it, the nearest
+  // first, `count` at most each way. Empty stretches are passed over, and
+  // past the layer's end its last drawings are the ones before
+  neighbours(t, count) {
+    const before = [];
+    const after = [];
+    let at = this.start;
+    for (const frame of this.frames) {
+      const end = at + frame.duration;
+      if (!frame.isBlank) {
+        if (end <= t) before.unshift({ frame });
+        else if (at > t) after.push({ frame });
+      }
+      at = end;
+    }
+    return { before: before.slice(0, count), after: after.slice(0, count) };
+  }
+
+  prefetch(playing) {
     if (playing && previewSizeNow()) {
       for (const frame of this.keepFrames(true)) {
         if (!frame.previewReady && !frame.isBlank) frame.loadPreview().catch(() => {});
       }
       return;
     }
-    for (const frame of this.keepFrames(playing, onion)) {
+    for (const frame of this.keepFrames(playing)) {
       if (frame.resident || frame.isBlank || frame === this.currentFrame) continue;
       frame.load().then(() => this.onFrameReady?.(this, frame), () => {});
     }

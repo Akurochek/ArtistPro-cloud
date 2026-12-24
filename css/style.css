@@ -3342,7 +3342,13 @@ input.tween-count {
   border-radius: 10px;
   background: #242428;
 }
-#videoEditor .ve-choice button {
+#videoEditor .ve-choice button,
+#onionMenu .ve-choice button {
+  flex: 1 1 auto;
+  background: none;
+  font-family: inherit;
+  border: none;
+  cursor: pointer;
   min-width: 52px;
   height: 34px;
   padding: 0 11px;
@@ -3350,10 +3356,12 @@ input.tween-count {
   color: #b8b8be;
   font-size: 14px;
 }
-#videoEditor .ve-choice button:disabled {
+#videoEditor .ve-choice button:disabled,
+#onionMenu .ve-choice button:disabled {
   opacity: 0.35;
 }
-#videoEditor .ve-choice button.active {
+#videoEditor .ve-choice button.active,
+#onionMenu .ve-choice button.active {
   background: #4a4a50;
   color: #fff;
 }
@@ -3417,4 +3425,32 @@ input.tween-count {
     min-height: 0;
     overflow-y: auto;
   }
+}
+
+/* onion skin's choices, over its button */
+#onionMenu {
+  position: absolute;
+  z-index: 80;
+  display: none;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: 16px;
+  background: rgba(30, 30, 32, 0.94);
+  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(20px);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+}
+#onionMenu.open {
+  display: flex;
+}
+/* (each in the colour its frames show in) */
+#onionMenu .ve-choice button.active[data-side='before'] {
+  background: #2f62d9;
+}
+#onionMenu .ve-choice button.active[data-side='after'] {
+  background: #cf2448;
+}
+#onionMenu .ve-choice button.active[data-side='both'] {
+  background: linear-gradient(90deg, #2f62d9, #cf2448);
 }

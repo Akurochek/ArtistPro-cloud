@@ -33,7 +33,8 @@ export class LayerManager {
     this.backgroundImageBlob = null;
     this.backgroundImageBitmap = null;
     this.playing = false;
-    this.onion = false; // onion skin on: neighbours of the current frames stay decoded
+    // onion skin: null (off) or { side: 'before' | 'after' | 'both', count }
+    this.onion = null;
     // layers' colors (Layer.tint) shown — a mode, like onion skin
     this.tintsShown = true;
     // (layer, frame) — an encoded frame finished decoding and can be shown
@@ -42,7 +43,7 @@ export class LayerManager {
     // (playing from previews: no full frame needs to stay — Frame.js)
     setKeepProvider(() => (this.playing && previewSizeNow()
       ? []
-      : this.layers.flatMap(l => l.keepFrames(this.playing, this.onion)).flatMap(f => (f.guide ? [f, f.guide] : [f]))));
+      : [...this.layers.flatMap(l => l.keepFrames(this.playing)), ...this.onionFrames()].flatMap(f => (f.guide ? [f, f.guide] : [f]))));
     setPreviewKeepProvider(() => this.layers.flatMap(l => l.keepFrames(true)));
   }
 
@@ -257,7 +258,34 @@ export class LayerManager {
 
   setActive(id) {
     const idx = this.layers.findIndex(l => l.id === id);
-    if (idx !== -1) this.activeIndex = idx;
+    if (idx === -1 || idx === this.activeIndex) return;
+    this.activeIndex = idx;
+    // (onion skin is the active layer's; an object's faint look too)
+    this.prefetchOnion();
+    invalidateDisplay();
+  }
+
+  // what onion skin shows now, of the active layer: { before, after }, the
+  // nearest first — or null
+  onionNow() {
+    const layer = this.activeLayer;
+    if (!this.onion || this.playing || !layer?.visible) return null;
+    const { side, count } = this.onion;
+    const n = layer.neighbours(this.playhead, count);
+    return { before: side === 'after' ? [] : n.before, after: side === 'before' ? [] : n.after };
+  }
+
+  // its frames: they stay decoded
+  onionFrames() {
+    const n = this.onionNow();
+    return n ? [...n.before, ...n.after].map(g => g.frame).filter(Boolean) : [];
+  }
+
+  prefetchOnion() {
+    const layer = this.activeLayer;
+    for (const f of this.onionFrames()) {
+      if (!f.resident) f.load().then(() => this.onFrameReady?.(layer, f), () => {});
+    }
   }
 
   // any tick from 0 on — past every layer's end too (an empty place,
@@ -281,6 +309,7 @@ export class LayerManager {
       }
       return;
     }
-    for (const layer of this.layers) layer.prefetch(this.playing, this.onion);
+    for (const layer of this.layers) layer.prefetch(this.playing);
+    this.prefetchOnion();
   }
 }
