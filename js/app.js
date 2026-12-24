@@ -25,7 +25,7 @@ function logLoad() {
 
 // the version of these very files (the same as in sw.js). Not asked of the
 // service worker: Safari can keep a stuck old one over new files
-const VERSION = 'v124';
+const VERSION = 'v125';
 
 // what the service worker says it is (for the log), '?' without one
 function workerVersion() {

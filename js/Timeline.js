@@ -1,8 +1,8 @@
 import { readFrameImage, drawFrameImage } from './Frame.js';
 import { setIcon } from './Icons.js';
 
-const ZOOM_LEVELS = [16, 24, 32, 40, 64, 80, 120];
-const DEFAULT_ZOOM_INDEX = 4; // 64px per tick: a one-tick frame is a landscape card
+const ZOOM_LEVELS = [6, 10, 16, 24, 32, 40, 64, 80, 120]; // px per tick
+const DEFAULT_ZOOM_INDEX = 6; // 64px per tick: a one-tick frame is a landscape card
 const THUMB_SIZE = 52;
 const DRAG_THRESHOLD = 8;
 const HOLD_MS = 250;
@@ -105,6 +105,7 @@ export class Timeline {
     this._makeSlot();
     this._wireEmptyTaps();
     this._wireRuler();
+    this._wirePinch(); // (before the swipe: it takes the touches first)
     this._wireSwipe();
     this._makeScrollbar();
     this._thumbObserver = null;
@@ -137,14 +138,86 @@ export class Timeline {
     return ZOOM_LEVELS[this.zoomIndex];
   }
 
-  zoomIn() {
-    this.zoomIndex = Math.min(ZOOM_LEVELS.length - 1, this.zoomIndex + 1);
-    this.render();
+  // another zoom; the tick at clientX stays there
+  _zoomTo(index, clientX, tick = null) {
+    index = Math.max(0, Math.min(ZOOM_LEVELS.length - 1, index));
+    const el = this.scrollEl;
+    const x = clientX - el.getBoundingClientRect().left - this.innerEl.offsetLeft;
+    tick ??= (x + el.scrollLeft) / this.pxPerTick;
+    if (index !== this.zoomIndex) {
+      this.zoomIndex = index;
+      this.render();
+    }
+    const to = Math.max(0, tick * this.pxPerTick - x);
+    if (Math.abs(to - el.scrollLeft) < 0.5) return;
+    el.scrollLeft = to;
+    // (the cells there at once, not a frame later)
+    this._fillCells(false);
+    this._fillMarks();
   }
 
-  zoomOut() {
-    this.zoomIndex = Math.max(0, this.zoomIndex - 1);
-    this.render();
+  // Two fingers apart / together: the strip's scale (more frames on
+  // screen, or fewer and bigger); moved along together they scroll it.
+  // Ctrl + wheel with a mouse
+  _wirePinch() {
+    const el = this.scrollEl;
+    const fingers = new Map(); // id -> { x, target }
+    let p = null; // the pinch: { d0, px0, tick }
+    const spread = () => {
+      const [a, b] = [...fingers.values()];
+      return { d: Math.max(20, Math.abs(a.x - b.x)), mid: (a.x + b.x) / 2 };
+    };
+    el.addEventListener('pointerdown', e => {
+      if (e.pointerType === 'mouse') return;
+      if (fingers.size >= 2) {
+        e.stopImmediatePropagation();
+        return;
+      }
+      fingers.set(e.pointerId, { x: e.clientX, target: e.target });
+      if (fingers.size < 2) return;
+      e.stopImmediatePropagation();
+      // whatever the first finger had begun (a tap, a frame held) is off
+      const [id, first] = fingers.entries().next().value;
+      first.target.dispatchEvent(new PointerEvent('pointercancel', { pointerId: id, bubbles: true, clientX: first.x }));
+      this._stopFling();
+      for (const f of fingers.keys()) {
+        try {
+          el.setPointerCapture(f); // (the cells under them are made anew)
+        } catch {
+          // gone already
+        }
+      }
+      const { d, mid } = spread();
+      p = { d0: d, px0: this.pxPerTick, tick: (mid - el.getBoundingClientRect().left - this.innerEl.offsetLeft + el.scrollLeft) / this.pxPerTick };
+    }, true);
+    el.addEventListener('pointermove', e => {
+      const f = fingers.get(e.pointerId);
+      if (!f) return;
+      f.x = e.clientX;
+      if (!p) return;
+      e.stopImmediatePropagation();
+      if (fingers.size < 2) return;
+      const { d, mid } = spread();
+      const want = p.px0 * (d / p.d0);
+      // the nearest scale there is
+      let best = 0;
+      ZOOM_LEVELS.forEach((z, i) => { if (Math.abs(Math.log(z / want)) < Math.abs(Math.log(ZOOM_LEVELS[best] / want))) best = i; });
+      this._zoomTo(best, mid, p.tick);
+    }, true);
+    const up = e => {
+      if (!e.isTrusted && e.type === 'pointercancel' && fingers.size === 2) return; // (ours, above)
+      if (!fingers.delete(e.pointerId) || !p) return;
+      e.stopImmediatePropagation();
+      if (!fingers.size) p = null;
+    };
+    // (let go anywhere: a finger may leave the strip)
+    for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, up, true);
+    el.addEventListener('wheel', e => {
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.deltaY) this._zoomTo(this.zoomIndex + (e.deltaY < 0 ? 1 : -1), e.clientX);
+    }, { passive: false });
   }
 
   refreshThumbnail(layer, frameIndex) {
