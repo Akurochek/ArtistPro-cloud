@@ -51,7 +51,12 @@ function loadEditor() {
   if (!editor) {
     const t0 = performance.now();
     editor = import('./main.js');
-    editor.then(() => perf('editor-load', t0), () => {});
+    editor.then(() => {
+      perf('editor-load', t0);
+      // and what it asks for only when needed (import, export): in hand
+      // from the start, so always of the page's own version
+      for (const name of ['VideoImport', 'VideoImportDialog', 'VideoEditor', 'VideoExport', 'AnimExport', 'ProjectBackup']) import(`./${name}.js`).catch(() => {});
+    }, () => {});
   }
   return editor;
 }
@@ -59,6 +64,12 @@ function loadEditor() {
 // reduce the odds the OS clears IndexedDB storage under disk pressure —
 // best-effort, browsers grant/deny silently on their own heuristics
 navigator.storage?.persist?.().catch(() => {});
+// what the app complained about, in the log too
+const say = window.alert.bind(window);
+window.alert = msg => {
+  dlog('alert', { msg: String(msg).slice(0, 300) });
+  say(msg);
+};
 applyIcons();
 installTapFix();
 

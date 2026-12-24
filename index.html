@@ -402,16 +402,23 @@
   <script type="module" src="js/app.js"></script>
   <script>
     if ('serviceWorker' in navigator) {
-      // a new version took over (sw.js): on the home screen the page reloads
-      // into it at once; in a project it's used from the next return to the
-      // projects (that reloads the page anyway)
+      // a new version, fetched whole, waits (sw.js): on the home screen it's
+      // asked to take over, and the page reloads into it; in a project the
+      // old one goes on working until the next return to the projects
       const hadVersion = Boolean(navigator.serviceWorker.controller);
+      const atHome = () => document.getElementById('homeScreen').style.display !== 'none';
       navigator.serviceWorker.addEventListener('controllerchange', () => {
-        if (hadVersion && document.getElementById('homeScreen').style.display !== 'none') location.reload();
+        if (hadVersion && atHome()) location.reload();
       });
       window.addEventListener('load', () => {
         // (asked every start: is there a newer version)
         navigator.serviceWorker.register('sw.js').then(reg => {
+          const takeOver = () => { if (hadVersion && atHome()) reg.waiting?.postMessage('take-over'); };
+          takeOver();
+          reg.addEventListener('updatefound', () => {
+            const next = reg.installing;
+            next?.addEventListener('statechange', () => { if (next.state === 'installed') takeOver(); });
+          });
           const check = () => reg.update().catch(() => {});
           check();
           // brought back from the background the app doesn't start anew:

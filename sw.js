@@ -1,7 +1,7 @@
 // own prefix: the computer version (artist-cache-*) may share the origin
 const CACHE_PREFIX = 'artist-cloud-';
 // bump with every change: a new version is fetched whole, in the background
-const CACHE_NAME = `${CACHE_PREFIX}v113`;
+const CACHE_NAME = `${CACHE_PREFIX}v114`;
 
 const APP_SHELL = [
   './',
@@ -65,17 +65,26 @@ const APP_SHELL = [
 ];
 
 // a new version: every file fetched fresh (not from the browser's cache)
-// into a cache of its own, then it takes over
+// into a cache of its own; then it waits until the page asks it to take
+// over (index.html) — on the home screen only. Taking over while a project
+// is open gave the old page new files, and they didn't fit together. Pages
+// older than v114 can't ask: over those it takes over by itself
+const ASKING_SINCE = 114;
 self.addEventListener('install', event => {
   event.waitUntil(
     caches.open(CACHE_NAME)
       .then(cache => cache.addAll(APP_SHELL.map(url => new Request(url, { cache: 'reload' }))))
-      .then(() => self.skipWaiting()),
+      .then(() => caches.keys())
+      .then(names => {
+        const old = names.some(n => n.startsWith(CACHE_PREFIX) && Number(n.slice(CACHE_PREFIX.length + 1)) < ASKING_SINCE);
+        return old ? self.skipWaiting() : undefined;
+      }),
   );
 });
 
 // the page asks which version it's running (the debug log notes it)
 self.addEventListener('message', event => {
+  if (event.data === 'take-over') self.skipWaiting();
   if (event.data === 'version') event.ports[0]?.postMessage(CACHE_NAME.slice(CACHE_PREFIX.length));
 });
 
