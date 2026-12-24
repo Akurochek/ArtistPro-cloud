@@ -391,7 +391,6 @@ html, body {
   border-bottom: 1px solid #2a2a2a;
 }
 
-
 .track-scroll {
   flex: 1 1 auto;
   /* the ruler + the one track */
@@ -821,129 +820,10 @@ html, body {
   pointer-events: auto;
 }
 
-#layersPanel {
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  width: 240px;
-  max-width: 78vw;
-  background: #1e1e1e;
-  border-left: 1px solid #3a3a3a;
-  display: flex;
-  flex-direction: column;
-  transform: translateX(100%);
-  transition: transform 0.18s ease;
-  z-index: 20;
-  /* positioned against the whole screen, not #app's safe-area padding —
-     keep its contents clear of the notch / home indicator itself */
-  padding-right: env(safe-area-inset-right);
-  padding-bottom: env(safe-area-inset-bottom);
-}
-
-#layersPanel.open {
-  transform: translateX(0);
-}
-
-.layers-panel-header {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: calc(10px + env(safe-area-inset-top)) 12px 10px;
-  color: #eee;
-  font-size: 14px;
-  border-bottom: 1px solid #3a3a3a;
-}
-
 .icon-btn.small {
   width: 28px;
   height: 28px;
   font-size: 15px;
-}
-
-#layersList {
-  flex: 1 1 auto;
-  overflow-y: auto;
-  padding: 6px;
-  display: flex;
-  flex-direction: column-reverse;
-  gap: 6px;
-}
-
-.layer-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 6px;
-  border-radius: 8px;
-  background: #2a2a2a;
-  border: 1px solid transparent;
-}
-
-.layer-row.active {
-  border-color: #4a7dff;
-  background: #2f3a52;
-}
-
-.layer-row .thumb {
-  width: 40px;
-  height: 40px;
-  border-radius: 4px;
-  background:
-    linear-gradient(45deg, #555 25%, transparent 25%, transparent 75%, #555 75%),
-    linear-gradient(45deg, #555 25%, #444 25%, #444 75%, #555 75%);
-  background-size: 10px 10px;
-  background-position: 0 0, 5px 5px;
-  flex: 0 0 auto;
-  object-fit: cover;
-}
-
-.layer-row .layer-main {
-  /* takes what's left on the first line (the colors wrap under it) */
-  flex: 1 1 0;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.layer-row .layer-name {
-  color: #eee;
-  font-size: 12px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.layer-row input[type="range"] {
-  width: 100%;
-  height: 14px;
-}
-
-
-.layer-row .layer-controls {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  flex: 0 0 auto;
-}
-
-.layer-row .layer-controls button {
-  width: 22px;
-  height: 20px;
-  font-size: 11px;
-  line-height: 1;
-  border: none;
-  border-radius: 4px;
-  background: #3a3a3a;
-  color: #ddd;
-  cursor: pointer;
-}
-
-.layer-row .vis-btn.hidden-layer {
-  opacity: 0.35;
 }
 
 .modal-overlay {
@@ -1172,7 +1052,6 @@ html.ios-viewport-gap:has(#homeScreen[style*="none"]) body {
 }
 
 html.ios-viewport-gap #timelineBar,
-html.ios-viewport-gap #layersPanel,
 html.ios-viewport-gap .home-screen {
   padding-bottom: 0;
 }
@@ -1221,18 +1100,12 @@ svg.icon {
   height: 16px;
 }
 
-.layer-row .layer-controls button,
 .project-card .project-delete,
 .tl-add-cell {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   padding: 0;
-}
-
-.layer-row .layer-controls button svg.icon {
-  width: 14px;
-  height: 14px;
 }
 
 .project-card .project-copy {
@@ -1312,35 +1185,6 @@ svg.icon {
   color: #fff;
 }
 
-/* a layer row's drag handle (layers panel) */
-.layer-grip {
-  flex: 0 0 auto;
-  align-self: stretch;
-  width: 22px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #888;
-  touch-action: none;
-  cursor: grab;
-}
-
-.layer-grip svg.icon {
-  width: 16px;
-  height: 16px;
-}
-
-.layer-row {
-  transition: transform 120ms ease;
-}
-
-.layer-row.dragging {
-  transition: none;
-  position: relative;
-  z-index: 2;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
-}
-
 /* long-press eyedropper: the picked colour, above the finger */
 .pick-badge {
   position: absolute;
@@ -1413,66 +1257,6 @@ svg.icon {
 
 .save-toast.warn {
   border-color: #a07a2a;
-}
-
-/* a layer's color (shown on screen only) */
-.layer-row .layer-tint {
-  flex: 1 0 100%;
-  box-sizing: border-box;
-  /* under the thumbnail and name, past the grip */
-  padding-left: 28px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: #999;
-  font-size: 11px;
-}
-
-.layer-row .layer-tint.on {
-  color: #eee;
-}
-
-.layer-row .layer-tint input[type="color"] {
-  flex: 0 0 auto;
-  width: 26px;
-  height: 22px;
-  padding: 0;
-  border: 1px solid #555;
-  border-radius: 5px;
-  background: none;
-}
-
-.layer-row .layer-tint input[type="color"].chosen,
-.layer-row .layer-tint-preset.chosen {
-  outline: 2px solid #fff;
-  outline-offset: 1px;
-}
-
-.layer-row .layer-tint-preset {
-  flex: 0 0 auto;
-  width: 20px;
-  height: 20px;
-  padding: 0;
-  border: none;
-  border-radius: 50%;
-}
-
-.layer-row .layer-tint-off {
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: none;
-  border-radius: 5px;
-  background: #3a3a3a;
-  color: #ddd;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.layer-row .layer-tint-off svg.icon {
-  width: 13px;
-  height: 13px;
 }
 
 /* frames made by a movement (it can be changed again): a stripe under them */
@@ -1800,9 +1584,6 @@ svg.icon {
   background: #7a7a7a;
 }
 
-/* ---- the rest pared down the same way: top bar, layers panel, home
-   screen, dialogs ---- */
-
 /* a tap's flash on a button with no tile behind it */
 @keyframes iconFlashGhost {
   0% { background: rgba(107, 152, 255, 0.35); transform: scale(0.9); }
@@ -1810,7 +1591,6 @@ svg.icon {
 }
 
 #toolbar .icon-btn.flash,
-#layersPanel .icon-btn.flash,
 #timelineBar .icon-btn.flash,
 .home-header .icon-btn.flash {
   animation-name: iconFlashGhost;
@@ -1873,126 +1653,7 @@ svg.icon {
   background: rgba(0, 0, 0, 0.25);
 }
 
-#layersPanel {
-  background: #161616;
-  border-left: 1px solid #262626;
-}
-
-.layers-panel-header {
-  gap: 2px;
-  border-bottom: none;
-  padding-bottom: 6px;
-}
-
-.layers-panel-header > span {
-  flex: 1 1 auto;
-  font-size: 15px;
-  font-weight: 600;
-  color: #ececec;
-}
-
-#layersPanel .icon-btn {
-  background: transparent;
-  color: #c8c8c8;
-}
-
-#layersPanel .icon-btn:active {
-  background: #2a2a2a;
-}
-
-#layersPanel .icon-btn.active {
-  background: transparent;
-  color: #6b98ff;
-}
-
-#layersList {
-  gap: 2px;
-  padding: 4px 6px;
-}
-
-.layer-row {
-  background: transparent;
-  border: none;
-  border-radius: 12px;
-  padding: 8px 6px;
-}
-
-.layer-row.active {
-  background: #1f2633;
-}
-
-.layer-row .thumb {
-  width: 44px;
-  height: 44px;
-  border-radius: 8px;
-  background:
-    linear-gradient(45deg, #2c2c2c 25%, transparent 25%, transparent 75%, #2c2c2c 75%),
-    linear-gradient(45deg, #2c2c2c 25%, #242424 25%, #242424 75%, #2c2c2c 75%);
-  background-size: 10px 10px;
-  background-position: 0 0, 5px 5px;
-}
-
-.layer-row .layer-name {
-  font-size: 13px;
-  color: #e6e6e6;
-}
-
-.layer-row .layer-controls button {
-  width: 26px;
-  height: 22px;
-  background: transparent;
-  color: #8a8a8a;
-}
-
-.layer-row .layer-controls button:active {
-  background: #2a2a2a;
-}
-
-.layer-row .layer-tint {
-  gap: 10px;
-}
-
-.layer-row .layer-tint-preset {
-  width: 16px;
-  height: 16px;
-}
-
 /* sliders inside the app: a thin line and a round knob (as brush size) */
-.layer-row input[type="range"] {
-  -webkit-appearance: none;
-  appearance: none;
-  height: 18px;
-  background: transparent;
-}
-
-.layer-row input[type="range"]::-webkit-slider-runnable-track {
-  height: 3px;
-  border-radius: 2px;
-  background: #3a3a3a;
-}
-
-.layer-row input[type="range"]::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  width: 14px;
-  height: 14px;
-  margin-top: -5.5px;
-  border-radius: 50%;
-  background: #ececec;
-}
-
-.layer-row input[type="range"]::-moz-range-track {
-  height: 3px;
-  border-radius: 2px;
-  background: #3a3a3a;
-}
-
-.layer-row input[type="range"]::-moz-range-thumb {
-  width: 14px;
-  height: 14px;
-  border: none;
-  border-radius: 50%;
-  background: #ececec;
-}
 
 /* home screen */
 .home-screen {
@@ -2241,89 +1902,6 @@ svg.icon {
   flex: 0 0 1px;
 }
 
-/* layers panel: one line per layer; its settings open under it ("⋯") */
-.layer-row .layer-controls {
-  flex-direction: row;
-  align-items: center;
-  gap: 2px;
-}
-
-.layer-row .layer-controls button {
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
-}
-
-.layer-row .layer-controls button svg.icon {
-  width: 18px;
-  height: 18px;
-}
-
-.layer-row .layer-more-btn.open {
-  color: #6b98ff;
-}
-
-.layer-details {
-  flex: 1 0 100%;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 8px 2px 2px;
-}
-
-/* a word above its control (the panel is narrow) */
-.layer-detail {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.layer-detail-label {
-  color: #9a9a9a;
-  font-size: 12px;
-}
-
-.layer-detail input[type="range"] {
-  width: 100%;
-}
-
-.layer-details .layer-tint {
-  flex: 1 1 auto;
-  padding-left: 0;
-}
-
-.layer-actions {
-  display: flex;
-  gap: 8px;
-}
-
-.layer-actions button {
-  flex: 1 1 0;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  min-height: 40px;
-  padding: 0 6px;
-  white-space: nowrap;
-  border: none;
-  border-radius: 10px;
-  background: #242424;
-  color: #ddd;
-  font-size: 13px;
-}
-
-.layer-actions button svg.icon {
-  width: 16px;
-  height: 16px;
-}
-
-.layer-actions button:disabled {
-  opacity: 0.35;
-}
-
 /* the selection's "⋯": opens above the bar, at its right */
 .sel-more-menu {
   top: auto;
@@ -2397,16 +1975,12 @@ input.tween-count:focus {
    the gap to its neighbours, at most a pixel or two into one) */
 .icon-btn,
 .size-preset,
-.track-eye,
-.layer-row .vis-btn,
-.layer-row .layer-more-btn {
+.track-eye {
   position: relative;
 }
 
 .icon-btn::after,
-.size-preset::after,
-.layer-row .vis-btn::after,
-.layer-row .layer-more-btn::after {
+.size-preset::after {
   content: '';
   position: absolute;
   left: 50%;
@@ -2444,8 +2018,7 @@ input.tween-count:focus {
 }
 
 /* the size slider: easy to grab */
-#sizeSlider,
-.layer-row input[type="range"] {
+#sizeSlider {
   height: 44px;
   background: transparent;
 }
@@ -2457,17 +2030,6 @@ input.tween-count:focus {
 
 input.tween-count {
   height: 40px;
-}
-
-/* the layer colour swatches: small circles, larger targets */
-.layer-row .layer-tint-preset {
-  position: relative;
-}
-
-.layer-row .layer-tint-preset::after {
-  content: '';
-  position: absolute;
-  inset: -12px -6px;
 }
 
 /* the new-canvas dialog */
@@ -2563,7 +2125,6 @@ input.tween-count {
   border-radius: 50%;
   box-shadow: 0 0 0 1.5px #3a3a3a, inset 0 0 0 1px rgba(255, 255, 255, 0.08);
 }
-
 
 /* the colour panel: under the colour button */
 .color-panel {
@@ -3046,105 +2607,9 @@ input.tween-count {
   background: transparent;
 }
 
-#layersPanel {
-  top: auto;
-  left: calc(8px + env(safe-area-inset-left));
-  right: calc(8px + env(safe-area-inset-right));
-  bottom: calc(var(--timeline-h, 0px) + 8px);
-  width: auto;
-  max-width: none;
-  height: min(440px, calc(100% - 200px));
-  padding: 0;
-  border: 1px solid #2c2c2c;
-  border-radius: 18px;
-  background: #1a1a1a;
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
-  overflow: hidden;
-  transform: translateY(12px);
-  opacity: 0;
-  pointer-events: none;
-  transition: transform 0.16s ease, opacity 0.16s ease;
-}
-
-#layersPanel.open {
-  transform: none;
-  opacity: 1;
-  pointer-events: auto;
-}
-
-#layersPanel .layers-panel-header {
-  padding: 6px 6px 4px 16px;
-}
-
-#layersPanel .layers-panel-header .icon-btn.small {
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-}
-
-#layersPanel .layers-panel-header > span {
-  font-size: 17px;
-}
-
-.layers-body {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: flex;
-  margin: 0 8px;
-  border-radius: 12px;
-  overflow: hidden;
-  background: #121212;
-}
-
-.layers-body #layersList {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
 /* the column of actions */
-.layers-side {
-  flex: 0 0 auto;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-  padding: 4px 2px;
-  overflow-y: auto;
-  background: #0b0b0b;
-}
-
-#layersPanel .layers-side .icon-btn.small {
-  width: 44px;
-  height: 44px;
-  border-radius: 10px;
-}
 
 /* the bottom row: opacity */
-.layers-foot {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 10px 8px;
-}
-
-.layers-foot-label {
-  min-width: 42px;
-  color: #d0d0d0;
-  font-size: 13px;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
-.layers-foot .size-step {
-  color: #f2f2f2;
-  font-weight: 500;
-  background: radial-gradient(circle at center, #333 14px, transparent 15px);
-}
-
-.layers-foot .size-step:active {
-  background: radial-gradient(circle at center, #555 14px, transparent 15px);
-}
 
 /* a slider filled in blue up to its knob (--fill) */
 .fill-slider {
@@ -3230,7 +2695,6 @@ input.tween-count {
 /* floating panels see-through (about half), with what's under them
    blurred so their text and icons stay readable: layers, colour, tools,
    the "⋯" menus, the action bars over the strip */
-#layersPanel,
 .color-panel,
 .more-menu,
 .selection-bar,
@@ -3239,14 +2703,6 @@ input.tween-count {
   -webkit-backdrop-filter: blur(14px) saturate(1.2);
   backdrop-filter: blur(14px) saturate(1.2);
   border-color: rgba(255, 255, 255, 0.08);
-}
-
-.layers-body {
-  background: rgba(0, 0, 0, 0.22);
-}
-
-.layers-side {
-  background: rgba(0, 0, 0, 0.25);
 }
 
 .color-tabs {
@@ -3264,7 +2720,6 @@ input.tween-count {
 }
 
 /* on the glass over a white sheet: a soft shadow keeps light text readable */
-#layersPanel,
 .color-panel,
 .more-menu,
 .selection-bar,
@@ -3356,155 +2811,374 @@ input.tween-count {
   font-variant-numeric: tabular-nums;
 }
 
-/* a layer tied to the one under it: set in, with a line down to it */
-.layer-row.clipped {
-  margin-left: 14px;
-  box-shadow: -3px 0 0 -1px #4a7dff;
-}
-.layer-note {
-  color: #8fb0ff;
-  font-size: 11px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.layer-choice {
+/* (dark lines on dark squares couldn't be seen) */
+
+/* ---- the layers panel: a small card over the layers button. A row is a
+   picture, a name and an eye; settings are a page of their own ---- */
+#layersPanel {
+  position: absolute;
+  right: calc(8px + env(safe-area-inset-right));
+  bottom: calc(var(--timeline-h, 0px) + 8px);
+  z-index: 95;
+  box-sizing: border-box;
+  width: min(300px, calc(100% - 16px));
+  max-height: 440px;
   display: flex;
-  padding: 3px;
-  border-radius: 12px;
-  background: rgba(0, 0, 0, 0.28);
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 20px;
+  background: rgba(30, 30, 32, 0.94);
+  -webkit-backdrop-filter: blur(20px);
+  backdrop-filter: blur(20px);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+  color: #f2f2f2;
+  font-size: 15px;
+  transform: translateY(10px) scale(0.98);
+  transform-origin: 100% 100%;
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 0.16s ease, opacity 0.16s ease;
 }
-.layer-choice button {
-  flex: 1 1 0;
-  min-width: 0;
-  min-height: 38px;
-  padding: 0 4px;
+#layersPanel.open {
+  transform: none;
+  opacity: 1;
+  pointer-events: auto;
+}
+#layersPanel button {
   border: none;
-  border-radius: 9px;
-  background: transparent;
-  color: #cfcfcf;
+  background: none;
+  color: inherit;
   font: inherit;
-  font-size: 12px;
+  cursor: pointer;
 }
-.layer-choice button.active {
-  background: #4a7dff;
-  color: #fff;
+#layersPanel button:disabled {
+  opacity: 0.3;
+}
+.lp-page {
+  display: none;
+  flex-direction: column;
+  min-height: 0;
+  padding: 4px 8px 8px;
+}
+#layersPanel[data-page='list'] .lp-page[data-page='list'],
+#layersPanel[data-page='layer'] .lp-page[data-page='layer'],
+#layersPanel[data-page='more'] .lp-page[data-page='more'] {
+  display: flex;
+}
+.lp-page:not([data-page='list']) {
+  overflow-y: auto;
+}
+.lp-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+}
+.lp-head h2 {
+  flex: 1 1 auto;
+  margin: 0;
+  padding-left: 8px;
+  font-size: 17px;
+  font-weight: 600;
+}
+.lp-back + h2 {
+  padding-left: 0;
+}
+#layersPanel .lp-icon {
+  flex: 0 0 auto;
+  width: 40px;
+  height: 44px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #a8a8ad;
+}
+#layersPanel .lp-icon svg.icon {
+  width: 20px;
+  height: 20px;
+}
+#layersPanel .lp-head .lp-icon {
+  color: #f2f2f2;
+}
+#layersPanel .lp-word {
+  display: none;
+  min-height: 44px;
+  padding: 0 8px;
+  color: #7fa6ff;
+}
+#layersPanel.selecting .lp-word {
+  display: block;
+}
+#layersPanel.selecting .lp-head .lp-icon,
+#layersPanel.selecting .lp-bg {
+  display: none;
 }
 
-/* ---- the layers panel: solid enough to read, pictures on white, several
-   layers picked out at once ---- */
-#layersPanel {
-  background: rgba(24, 24, 26, 0.9);
+/* the list: the top layer first */
+#layersList {
+  flex: 0 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column-reverse;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .layer-row {
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  height: 56px;
+  display: flex;
+  align-items: center;
+  padding-left: 8px;
+  border-radius: 12px;
+  touch-action: pan-y;
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
+  transition: transform 120ms ease, background 120ms ease;
+}
+.layer-row.active {
+  background: rgba(255, 255, 255, 0.1);
 }
 .layer-row.holding {
-  background: rgba(255, 255, 255, 0.07);
+  background: rgba(255, 255, 255, 0.06);
 }
-/* (dark lines on dark squares couldn't be seen) */
-#layersPanel .layer-row .thumb {
-  background: conic-gradient(#e4e4e4 25%, #fff 0 50%, #e4e4e4 0 75%, #fff 0) 0 0 / 12px 12px;
+.layer-row.lifted {
+  transform: scale(1.02);
 }
-.layer-name-input {
+.layer-row.dragging {
+  position: relative;
+  z-index: 2;
+  background: #48484c;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.4);
+  transition: none;
+}
+.layer-row .thumb {
+  flex: 0 0 auto;
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  /* (white: dark lines have to be seen) */
+  background: #fff;
+}
+.layer-tie {
+  flex: 0 0 auto;
+  width: 22px;
+  display: inline-flex;
+  color: #8a8a90;
+}
+.layer-tie svg.icon {
+  width: 15px;
+  height: 15px;
+}
+.layer-main {
+  flex: 1 1 0;
+  min-width: 0;
+  padding-left: 12px;
+}
+.layer-name,
+.layer-note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.layer-note {
+  margin-top: 1px;
+  color: #98989f;
+  font-size: 12px;
+}
+.layer-row.off .thumb,
+.layer-row.off .layer-main {
+  opacity: 0.4;
+}
+.layer-check,
+.layer-grip {
+  display: none;
+}
+#layersPanel.selecting .vis-btn,
+#layersPanel.selecting .layer-more-btn {
+  display: none;
+}
+#layersPanel.selecting .layer-row.active {
+  background: none;
+}
+#layersPanel.selecting .layer-row.picked {
+  background: rgba(255, 255, 255, 0.1);
+}
+#layersPanel.selecting .layer-check {
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  width: 22px;
+  height: 22px;
+  margin-right: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid #7a7a80;
+  border-radius: 50%;
+  color: transparent;
+}
+#layersPanel.selecting .picked .layer-check {
+  border-color: #4a7dff;
+  background: #4a7dff;
+  color: #fff;
+}
+.layer-check svg.icon {
+  width: 13px;
+  height: 13px;
+  stroke-width: 3;
+}
+#layersPanel.selecting .layer-grip {
+  flex: 0 0 auto;
+  width: 40px;
+  height: 56px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #7a7a80;
+  touch-action: none;
+}
+.layer-grip svg.icon {
+  width: 18px;
+  height: 18px;
+}
+
+/* a line of a page */
+#layersPanel .lp-row {
+  flex: 0 0 auto;
   box-sizing: border-box;
   width: 100%;
-  height: 40px;
-  padding: 0 10px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 10px;
-  background: rgba(0, 0, 0, 0.28);
-  color: #f2f2f2;
-  font: inherit;
-  font-size: 16px; /* smaller: Safari zooms in on it */
-  -webkit-user-select: text;
-  user-select: text;
+  min-height: 46px;
+  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-radius: 12px;
+  text-align: left;
 }
-.layers-word-btn {
+#layersPanel button.lp-row:active {
+  background: rgba(255, 255, 255, 0.07);
+}
+#layersPanel .lp-check.active::after {
+  content: '';
   flex: 0 0 auto;
-  min-height: 44px;
-  padding: 0 10px;
+  width: 6px;
+  height: 11px;
+  margin: 0 5px 4px 0;
+  border: solid #6b98ff;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+#layersPanel .lp-bg {
+  height: 58px;
+  justify-content: flex-start;
+  color: #b8b8be;
+}
+#bgSwatch {
+  box-sizing: border-box;
+  width: 40px;
+  height: 24px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 7px;
+}
+#layerNameInput {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 40px;
+  padding: 0 8px 0 0;
   border: none;
+  outline: none;
   background: none;
-  color: #7fa6ff;
+  color: inherit;
   font: inherit;
-  font-size: 15px;
+  font-size: 17px;
+  font-weight: 600;
 }
-#layersAllBtn,
-.layers-pick,
-.layer-check {
-  display: none;
+#layerNameInput:focus {
+  box-shadow: inset 0 -1.5px 0 #4a7dff;
 }
-#layersPanel.selecting #layersAllBtn {
-  display: block;
+#layerOpacityLabel {
+  flex: 0 0 auto;
+  min-width: 42px;
+  color: #b8b8be;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
-#layersPanel.selecting .layers-side,
-#layersPanel.selecting .layers-foot,
-#layersPanel.selecting #layersCloseBtn,
-.selecting .layer-row .vis-btn,
-.selecting .layer-row .layer-more-btn,
-.dragging-rows .layer-details {
-  display: none;
+#layerTint {
+  display: flex;
 }
-#layersPanel.selecting .layers-pick {
+/* (a small dot, a finger-sized place to tap) */
+#layersPanel .lp-dot {
+  position: relative;
+  width: 25px;
+  height: 44px;
+  padding: 0;
+  background-clip: content-box !important;
+}
+#layersPanel .lp-dot {
+  box-sizing: border-box;
+  padding: 13px 3.5px;
+  border-radius: 0;
+  -webkit-mask: radial-gradient(circle, #000 8.5px, transparent 9px);
+  mask: radial-gradient(circle, #000 8.5px, transparent 9px);
+}
+#layersPanel .lp-dot.none {
+  background: linear-gradient(135deg, #58585e 46%, #e04a4a 46% 54%, #58585e 54%);
+}
+#layersPanel .lp-dot.any {
+  background: conic-gradient(#f44, #fc3, #4c4, #3cf, #55f, #f4c, #f44);
+}
+#layersPanel .lp-dot.chosen {
+  -webkit-mask: radial-gradient(circle, #000 5.5px, transparent 6px 7.5px, #000 8px 9.5px, transparent 10px);
+  mask: radial-gradient(circle, #000 5.5px, transparent 6px 7.5px, #000 8px 9.5px, transparent 10px);
+}
+.lp-dot input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+}
+
+/* a few actions side by side */
+.lp-tiles {
   flex: 0 0 auto;
   display: flex;
   gap: 6px;
-  padding: 8px;
+  padding-top: 6px;
 }
-.layers-pick button {
+.lp-pick {
+  display: none;
+}
+#layersPanel.selecting .lp-pick {
+  display: flex;
+}
+#layersPanel .lp-tiles button {
   flex: 1 1 0;
   min-width: 0;
-  min-height: 54px;
+  height: 52px;
   padding: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 4px;
-  border: none;
   border-radius: 12px;
-  background: rgba(255, 255, 255, 0.08);
-  color: #f2f2f2;
-  font: inherit;
-  font-size: 12px;
+  background: rgba(255, 255, 255, 0.07);
+  font-size: 11px;
 }
-.layers-pick button svg.icon {
-  width: 19px;
-  height: 19px;
+#layersPanel .lp-tiles svg.icon {
+  width: 18px;
+  height: 18px;
 }
-.layers-pick button:disabled {
-  opacity: 0.35;
+#layersPanel .lp-tiles .danger {
+  color: #ff7b7b;
 }
-#pickDeleteBtn {
-  color: #ff8a8a;
-}
-.selecting .layer-check {
-  width: 26px;
-  height: 26px;
-  margin-right: 8px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  box-sizing: border-box;
-  border: 2px solid #8a8a8a;
-  border-radius: 50%;
-  color: transparent;
-}
-.layer-check svg.icon {
-  width: 16px;
-  height: 16px;
-}
-.selecting .layer-row.active:not(.picked) {
-  background: transparent;
-}
-.selecting .layer-row.picked {
-  background: rgba(74, 125, 255, 0.26);
-}
-.selecting .layer-row.picked .layer-check {
-  border-color: #4a7dff;
-  background: #4a7dff;
-  color: #fff;
+
+/* (the brush's rows would stick out from under the card) */
+#layersPanel.open ~ #timelineBar .brush-kind-row,
+#layersPanel.open ~ #timelineBar .brush-size-row {
+  visibility: hidden;
 }

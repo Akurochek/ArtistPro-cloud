@@ -58,13 +58,14 @@ const colorPicker = document.getElementById('colorPicker');
 const sizeSlider = document.getElementById('sizeSlider');
 const layerOpacitySlider = document.getElementById('layerOpacitySlider');
 const layerOpacityLabel = document.getElementById('layerOpacityLabel');
-const layerOpacityDownBtn = document.getElementById('layerOpacityDownBtn');
-const layerOpacityUpBtn = document.getElementById('layerOpacityUpBtn');
 const sizeDownBtn = document.getElementById('sizeDownBtn');
 const sizeUpBtn = document.getElementById('sizeUpBtn');
 const brushSizeRow = document.getElementById('brushSizeRow');
 const layersTitleEl = document.getElementById('layersTitle');
 const layersSelectBtn = document.getElementById('layersSelectBtn');
+const layersMoreBtn = document.getElementById('layersMoreBtn');
+const layersDoneBtn = document.getElementById('layersDoneBtn');
+const bgSwatch = document.getElementById('bgSwatch');
 const layersAllBtn = document.getElementById('layersAllBtn');
 const pickMergeBtn = document.getElementById('pickMergeBtn');
 const pickCopyBtn = document.getElementById('pickCopyBtn');
@@ -411,11 +412,9 @@ export async function startEditor(choice) {
     onDelete: layers => deletePicked(layers),
     onSelect: layers => showLayerSelection(layers),
     onAddShade: layer => addShadeLayer(layer),
-    // a layer picked: the frame strip shows its frames, the panel closes
-    onPick: () => {
-      timeline.render();
-      setLayersPanelOpen(false);
-    },
+    // a layer picked: the frame strip shows its frames (the panel closes by
+    // a touch outside it)
+    onPick: () => timeline.render(),
     // a layer's color chosen / taken off: its frames' pictures change too;
     // a color chosen shows (the colors mode comes on)
     onTintChange: layer => {
@@ -550,6 +549,7 @@ export async function startEditor(choice) {
 
   function layersChanged() {
     layersPanel.endSelect();
+    layersPanel.showPage('list');
     layersPanel.render();
     timeline.render();
     renderOnionSkin();
@@ -623,9 +623,7 @@ export async function startEditor(choice) {
   // the panel while layers are picked out: how many, and what to do with them
   function showLayerSelection(picked) {
     const on = Boolean(picked);
-    layersPanelEl.classList.toggle('selecting', on);
     layersTitleEl.textContent = on ? (picked.length ? `Выбрано: ${picked.length}` : 'Выберите слои') : 'Слои';
-    layersSelectBtn.textContent = on ? 'Готово' : 'Выбрать';
     if (!on) return;
     const all = picked.length === layerManager.layers.length;
     layersAllBtn.textContent = all ? 'Снять' : 'Все';
@@ -904,15 +902,14 @@ export async function startEditor(choice) {
     btn.classList.add('flash');
   }
 
-  // the panel's bottom row: the picked layer's opacity
+  // the layer page's opacity (the active layer's), and the background's colour
   function showLayerOpacity() {
     const layer = layerManager.activeLayer;
     const pct = layer ? Math.round(layer.opacity * 100) : 100;
     layerOpacitySlider.value = String(pct);
     layerOpacitySlider.style.setProperty('--fill', pct + '%');
     layerOpacityLabel.textContent = pct + '%';
-    layerOpacityDownBtn.disabled = !layer || pct <= 0;
-    layerOpacityUpBtn.disabled = !layer || pct >= 100;
+    bgSwatch.style.background = layerManager.backgroundMode === 'image' ? 'linear-gradient(135deg, #8fb7e8, #7fae7a)' : layerManager.backgroundColor || '#ffffff';
   }
   function setLayerOpacity(pct) {
     const layer = layerManager.activeLayer;
@@ -922,16 +919,15 @@ export async function startEditor(choice) {
     showLayerOpacity();
     scheduleSave();
   }
-  document.getElementById('layersCloseBtn').addEventListener('click', () => setLayersPanelOpen(false));
-  layersSelectBtn.addEventListener('click', () => (layersPanel.selected ? layersPanel.endSelect() : layersPanel.startSelect()));
+  layersMoreBtn.addEventListener('click', () => layersPanel.showPage('more'));
+  layersSelectBtn.addEventListener('click', () => layersPanel.startSelect());
+  layersDoneBtn.addEventListener('click', () => layersPanel.endSelect());
   layersAllBtn.addEventListener('click', () => layersPanel.selectAll());
   pickMergeBtn.addEventListener('click', () => mergePicked(layersPanel.picked));
   pickCopyBtn.addEventListener('click', () => copyPicked(layersPanel.picked));
   pickHideBtn.addEventListener('click', () => togglePicked(layersPanel.picked));
   pickDeleteBtn.addEventListener('click', () => deletePicked(layersPanel.picked));
   layerOpacitySlider.addEventListener('input', e => setLayerOpacity(Number(e.target.value)));
-  onTapOrHold(layerOpacityDownBtn, () => setLayerOpacity(layerManager.activeLayer.opacity * 100 - 1));
-  onTapOrHold(layerOpacityUpBtn, () => setLayerOpacity(layerManager.activeLayer.opacity * 100 + 1));
 
   function setLayersPanelOpen(open) {
     if (open) {
@@ -941,12 +937,15 @@ export async function startEditor(choice) {
       const row = timelineBarEl.querySelector('.timeline-controls').getBoundingClientRect();
       const bottom = timelineBarEl.classList.contains('collapsed') ? 8 : Math.round(app.bottom - row.top + 6);
       layersPanelEl.style.bottom = `${bottom}px`;
-      // as tall as fits under the top buttons (at most 440)
+      // as tall as fits under the top buttons (at most 460)
       const room = app.height - bottom - 64;
-      layersPanelEl.style.height = `${Math.max(220, Math.min(440, room))}px`;
+      layersPanelEl.style.maxHeight = `${Math.max(220, Math.min(460, room))}px`;
+      layersPanel.showPage('list');
+    } else {
+      layersPanel.endSelect();
     }
-    if (!open) layersPanel.endSelect();
     layersPanelEl.classList.toggle('open', open);
+    if (open) layersPanel.reveal();
     layersBackdropEl.classList.toggle('show', open);
   }
 
@@ -2840,7 +2839,7 @@ export async function startEditor(choice) {
   });
 
   bgButton.addEventListener('click', () => {
-    openBackgroundDialog({ layerManager, onChange: () => scheduleSave() });
+    openBackgroundDialog({ layerManager, onChange: () => { showLayerOpacity(); scheduleSave(); } });
   });
 
   importVideoBtn.addEventListener('click', () => {

@@ -19,12 +19,123 @@ export class LayersPanel {
     this.listEl = listEl;
     const none = () => {};
     for (const k of ['onChange', 'onStructureChange', 'onMerge', 'onCopy', 'onDelete', 'onAddShade', 'onTintChange', 'onPick', 'onRendered', 'onSelect']) this[k] = on[k] ?? none;
-    // the layer whose settings are open ("⋯" on its row) — one at a time,
-    // the rest of the rows stay one line
-    this.expanded = null;
+    this.panelEl = listEl.closest('#layersPanel');
+    const $ = id => document.getElementById(id);
+    this.el = {
+      name: $('layerNameInput'), clip: $('layerClipBtn'), multiply: $('layerMultiplyBtn'), shade: $('layerShadeBtn'),
+      tint: $('layerTint'), copy: $('layerCopyBtn'), merge: $('layerMergeBtn'), del: $('layerDeleteBtn'),
+    };
+    this._held = false; // a row held or dragged: the list doesn't scroll
+    listEl.addEventListener('touchmove', e => { if (this._held) e.preventDefault(); }, { passive: false });
+    for (const b of this.panelEl.querySelectorAll('.lp-back')) b.addEventListener('click', () => this.showPage('list'));
+    this._wirePage();
     // several layers picked out (a row held, then the others tapped): a Set
     // of them; null: not picking
     this.selected = null;
+  }
+
+  // ---- pages: 'list', 'layer' (the active layer's settings), 'more' ----
+
+  showPage(page) {
+    if (this.panelEl.dataset.page === page) return;
+    this.el.name.blur();
+    this.panelEl.dataset.page = page;
+    if (page === 'list') this.render(); // (what was changed there)
+    else if (page === 'layer') this._renderPage();
+  }
+
+  _wirePage() {
+    const { el } = this;
+    const layer = () => this.layerManager.activeLayer;
+    el.name.addEventListener('keydown', e => {
+      e.stopPropagation(); // (no shortcuts while typing)
+      if (e.key === 'Enter') el.name.blur();
+    });
+    el.name.addEventListener('change', () => {
+      const l = layer();
+      l.name = el.name.value.trim() || l.name;
+      el.name.value = l.name;
+      this.onStructureChange();
+      this.onChange();
+    });
+    const toggle = (btn, flip) => btn.addEventListener('click', () => {
+      flip(layer());
+      layer().applyVisualState();
+      this._renderPage();
+      this.onChange();
+    });
+    toggle(el.clip, l => { l.clip = !l.clip; });
+    toggle(el.multiply, l => { l.blend = l.blend === 'multiply' ? 'normal' : 'multiply'; });
+    el.shade.addEventListener('click', () => {
+      this.onAddShade(layer());
+      this.showPage('list');
+    });
+    el.copy.addEventListener('click', () => this.onCopy([layer()]));
+    el.merge.addEventListener('click', () => this.onMerge([this._below(), layer()]));
+    el.del.addEventListener('click', () => this.onDelete([layer()]));
+  }
+
+  _below() {
+    const { layers, activeIndex } = this.layerManager;
+    return layers[activeIndex - 1] ?? null;
+  }
+
+  // the active layer's settings as they are
+  _renderPage() {
+    const { el } = this;
+    const { layers, activeLayer: layer, activeIndex } = this.layerManager;
+    if (!layer) return;
+    const below = this._below();
+    if (document.activeElement !== el.name) el.name.value = layer.name;
+    const mark = (btn, on) => {
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-pressed', String(on));
+    };
+    mark(el.clip, isClipped(layers, activeIndex));
+    el.clip.disabled = !below;
+    mark(el.multiply, layer.blend === 'multiply');
+    el.shade.style.display = isClipped(layers, activeIndex) ? 'none' : '';
+    el.merge.disabled = !below || Boolean(planMerge(layers, new Set([below, layer])).error);
+    el.del.disabled = layers.length <= 1;
+    this._renderTint(layer);
+  }
+
+  // everything on the layer shown in one color on screen (not in exports):
+  // none, a few ready ones, any other
+  _renderTint(layer) {
+    const box = this.el.tint;
+    box.innerHTML = '';
+    const set = (tint, done) => {
+      layer.tint = tint;
+      layer.applyVisualState();
+      if (!done) return;
+      this._renderPage();
+      this.onTintChange(layer);
+    };
+    const dot = (cls, title, chosen) => {
+      const b = document.createElement('button');
+      b.className = `lp-dot ${cls}${chosen ? ' chosen' : ''}`;
+      b.title = title;
+      box.appendChild(b);
+      return b;
+    };
+    dot('none', 'Свои цвета', !layer.tint).addEventListener('click', () => set(null, true));
+    for (const c of TINT_PRESETS) {
+      const b = dot('', 'Цвет слоя', layer.tint === c);
+      b.style.background = c;
+      b.addEventListener('click', () => set(c, true));
+    }
+    const other = document.createElement('label');
+    const own = layer.tint && !TINT_PRESETS.includes(layer.tint);
+    other.className = `lp-dot any${own ? ' chosen' : ''}`;
+    other.title = 'Другой цвет';
+    const input = document.createElement('input');
+    input.type = 'color';
+    input.value = layer.tint || '#2563eb';
+    input.addEventListener('input', () => set(input.value, false));
+    input.addEventListener('change', () => set(input.value, true));
+    other.appendChild(input);
+    box.appendChild(other);
   }
 
   // ---- picking several ----
@@ -36,10 +147,8 @@ export class LayersPanel {
 
   startSelect(layers = []) {
     this.selected = new Set(layers);
-    if (this.expanded) {
-      this.expanded = null;
-      this.render();
-    } else this._showSelected();
+    this.showPage('list');
+    this._showSelected();
   }
 
   endSelect() {
@@ -61,7 +170,7 @@ export class LayersPanel {
 
   _showSelected() {
     const { layers } = this.layerManager;
-    this.listEl.classList.toggle('selecting', Boolean(this.selected));
+    this.panelEl.classList.toggle('selecting', Boolean(this.selected));
     for (const l of layers) {
       const on = Boolean(this.selected?.has(l));
       l._rowEl?.classList.toggle('picked', on);
@@ -70,13 +179,16 @@ export class LayersPanel {
     this.onSelect(this.selected ? this.picked : null);
   }
 
-  // a row held still: it's picked, and picking goes on by taps
+  // A row held still is picked (then the others by taps); held and then
+  // pulled, it moves. Returns: was the last touch a hold, not a tap?
   _wireHold(row, layer) {
-    const HOLD_MS = 420;
+    const HOLD_MS = 380;
     const SLOP = 9;
     let timer = 0;
     let from = null;
     let held = false;
+    let started = false; // this hold began the picking
+    let drag = null;
     const stop = () => {
       clearTimeout(timer);
       timer = 0;
@@ -84,27 +196,121 @@ export class LayersPanel {
     };
     row.addEventListener('pointerdown', e => {
       held = false;
-      if (this.selected || !e.isPrimary || e.target.closest('button, input, .layer-grip, .layer-details')) return;
+      drag = null;
+      if (!e.isPrimary || e.target.closest('button, .layer-grip')) return;
       from = { x: e.clientX, y: e.clientY };
       row.classList.add('holding');
       timer = setTimeout(() => {
         stop();
         held = true;
+        this._held = true;
         navigator.vibrate?.(12);
-        this.startSelect([layer]);
+        try {
+          row.setPointerCapture(e.pointerId);
+        } catch {
+          // (the finger just lifted)
+        }
+        started = !this.selected;
+        if (started) this.startSelect([layer]);
+        row.classList.add('lifted');
       }, HOLD_MS);
     });
     row.addEventListener('pointermove', e => {
-      if (timer && Math.hypot(e.clientX - from.x, e.clientY - from.y) > SLOP) stop();
+      if (!from) return;
+      const far = Math.hypot(e.clientX - from.x, e.clientY - from.y) > SLOP;
+      if (timer && far) stop(); // (the list scrolls)
+      if (!held) return;
+      if (!drag && far) {
+        // pulled away: a move, not a pick
+        if (started) this.endSelect();
+        drag = this._drag(layer, e.clientY);
+      }
+      drag?.move(e.clientY);
     });
-    for (const type of ['pointerup', 'pointercancel', 'pointerleave']) row.addEventListener(type, stop);
+    const end = e => {
+      stop();
+      from = null;
+      row.classList.remove('lifted');
+      if (!held) return;
+      this._held = false;
+      if (drag) drag.end(e.type === 'pointerup');
+      else if (!started && e.type === 'pointerup') this.toggleSelect(layer);
+      drag = null;
+    };
+    row.addEventListener('pointerup', end);
+    row.addEventListener('pointercancel', end);
     row.addEventListener('contextmenu', e => e.preventDefault());
-    // the finger lifting after the hold isn't a tap
     return () => {
       const was = held;
       held = false;
       return was;
     };
+  }
+
+  // Rows on the move: the others make room as they pass; let go, they stay
+  // where the gap is. With a layer go those tied to it — or, when it's one
+  // of the picked ones, all of those. { move(y), end(keep) }
+  _drag(layer, startY) {
+    const lm = this.layerManager;
+    const layers = lm.layers.slice();
+    const i0 = layers.indexOf(layer);
+    const block = this.selected?.has(layer) ? this.picked : [layer, ...tiedTo(layers, i0)];
+    const rest = layers.filter(l => !block.includes(l));
+    const centre = l => {
+      const b = l._rowEl.getBoundingClientRect();
+      return b.top + b.height / 2;
+    };
+    const y0 = layers.map(centre); // the bottom layer's first
+    const step = layers.length > 1 ? (y0[0] - y0[layers.length - 1]) / (layers.length - 1) : layer._rowEl.offsetHeight;
+    const slotY = s => y0[0] - s * step;
+    const rank = block.indexOf(layer);
+    let to = null;
+    for (const l of block) l._rowEl.classList.add('dragging');
+    return {
+      move: fingerY => {
+        const y = y0[i0] + fingerY - startY;
+        to = lm.slotFor(rest, block, Math.round((y0[0] - y) / step) - rank);
+        block.forEach((l, k) => {
+          l._rowEl.style.transform = `translateY(${y - (k - rank) * step - y0[layers.indexOf(l)]}px)`;
+        });
+        rest.forEach((l, k) => {
+          const shift = slotY(k < to ? k : k + block.length) - y0[layers.indexOf(l)];
+          l._rowEl.style.transform = Math.abs(shift) > 0.5 ? `translateY(${shift}px)` : '';
+        });
+      },
+      end: keep => {
+        for (const l of layers) {
+          l._rowEl.style.transform = '';
+          l._rowEl.classList.remove('dragging');
+        }
+        if (to === null || !keep || !lm.moveLayers(block, to)) return;
+        this.render();
+        this.onStructureChange();
+        this.onChange();
+      },
+    };
+  }
+
+  // the grip (while picking): moves at once, without holding
+  _wireGrip(grip, layer) {
+    grip.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      grip.setPointerCapture(e.pointerId);
+      this._held = true;
+      const drag = this._drag(layer, e.clientY);
+      const onMove = ev => drag.move(ev.clientY);
+      const onUp = ev => {
+        grip.removeEventListener('pointermove', onMove);
+        grip.removeEventListener('pointerup', onUp);
+        grip.removeEventListener('pointercancel', onUp);
+        this._held = false;
+        drag.end(ev.type === 'pointerup');
+      };
+      grip.addEventListener('pointermove', onMove);
+      grip.addEventListener('pointerup', onUp);
+      grip.addEventListener('pointercancel', onUp);
+    });
+    grip.addEventListener('click', e => e.stopPropagation());
   }
 
   refreshThumbnail(layer) {
@@ -150,152 +356,53 @@ export class LayersPanel {
     }).catch(() => {});
   }
 
-  // Dragging a row by its grip: the others make room as it passes them; on
-  // release it goes where the gap is. With it go the layers tied to it — or,
-  // when it's one of the picked ones, all of those.
-  _wireDrag(grip, row, layer) {
-    grip.addEventListener('pointerdown', e => {
-      e.preventDefault();
-      e.stopPropagation();
-      grip.setPointerCapture(e.pointerId);
-      const lm = this.layerManager;
-      const layers = lm.layers.slice();
-      const i0 = layers.indexOf(layer);
-      const block = this.selected?.has(layer) ? this.picked : [layer, ...tiedTo(layers, i0)];
-      const rest = layers.filter(l => !block.includes(l));
-      this.listEl.classList.add('dragging-rows'); // (open settings fold up: rows of one height)
-      const centre = l => {
-        const b = l._rowEl.getBoundingClientRect();
-        return b.top + b.height / 2;
-      };
-      const y0 = layers.map(centre); // the bottom layer's first
-      const step = layers.length > 1 ? (y0[0] - y0[layers.length - 1]) / (layers.length - 1) : row.offsetHeight;
-      const slotY = s => y0[0] - s * step;
-      const rank = block.indexOf(layer);
-      const startY = e.clientY;
-      let to = null;
-      for (const l of block) l._rowEl.classList.add('dragging');
-
-      const onMove = ev => {
-        const y = y0[i0] + ev.clientY - startY;
-        to = lm.slotFor(rest, block, Math.round((y0[0] - y) / step) - rank);
-        block.forEach((l, k) => {
-          l._rowEl.style.transform = `translateY(${y - (k - rank) * step - y0[layers.indexOf(l)]}px)`;
-        });
-        rest.forEach((l, k) => {
-          const shift = slotY(k < to ? k : k + block.length) - y0[layers.indexOf(l)];
-          l._rowEl.style.transform = Math.abs(shift) > 0.5 ? `translateY(${shift}px)` : '';
-        });
-      };
-      const onUp = ev => {
-        grip.removeEventListener('pointermove', onMove);
-        grip.removeEventListener('pointerup', onUp);
-        grip.removeEventListener('pointercancel', onUp);
-        this.listEl.classList.remove('dragging-rows');
-        for (const l of layers) {
-          l._rowEl.style.transform = '';
-          l._rowEl.classList.remove('dragging');
-        }
-        if (to === null || ev.type === 'pointercancel') return;
-        if (lm.moveLayers(block, to)) {
-          this.render();
-          this.onStructureChange();
-          this.onChange();
-        }
-      };
-      grip.addEventListener('pointermove', onMove);
-      grip.addEventListener('pointerup', onUp);
-      grip.addEventListener('pointercancel', onUp);
-    });
+  // the active layer's row in sight
+  reveal() {
+    this.layerManager.activeLayer?._rowEl?.scrollIntoView({ block: 'nearest' });
   }
 
   render() {
-    const layers = this.layerManager.layers;
+    const { layers, activeLayer } = this.layerManager;
     this.listEl.innerHTML = '';
-
-    for (const layer of layers) {
-      const row = document.createElement('div');
-      row.className = 'layer-row' + (layer === this.layerManager.activeLayer ? ' active' : '') + (isClipped(layers, layers.indexOf(layer)) ? ' clipped' : '');
+    const part = (tag, cls, parent) => {
+      const e = document.createElement(tag);
+      e.className = cls;
+      parent.appendChild(e);
+      return e;
+    };
+    layers.forEach((layer, i) => {
+      const tied = isClipped(layers, i);
+      const active = layer === activeLayer;
+      const row = part('div', `layer-row${active ? ' active' : ''}${tied ? ' clipped' : ''}${layer.visible ? '' : ' off'}`, this.listEl);
       layer._rowEl = row;
 
-      const thumbEl = document.createElement('canvas');
-      thumbEl.className = 'thumb';
-      thumbEl.width = 80;
-      thumbEl.height = 80;
-      layer._thumbEl = thumbEl;
+      setIcon(part('span', 'layer-check', row), 'check');
+      if (tied) setIcon(part('span', 'layer-tie', row), 'corner-left-down');
+      const thumb = part('canvas', 'thumb', row);
+      thumb.width = thumb.height = 80;
+      layer._thumbEl = thumb;
       this.refreshThumbnail(layer);
 
-      const main = document.createElement('div');
-      main.className = 'layer-main';
+      const main = part('div', 'layer-main', row);
+      part('div', 'layer-name', main).textContent = layer.name;
+      // only what's out of the ordinary
+      const note = [layer.blend === 'multiply' && 'Умножение', layer.opacity < 1 && `${Math.round(layer.opacity * 100)}%`].filter(Boolean).join(' · ');
+      if (note) part('div', 'layer-note', main).textContent = note;
 
-      const nameEl = document.createElement('div');
-      nameEl.className = 'layer-name';
-      nameEl.textContent = layer.name;
-
-      // the layer's color: everything on it shows in this one color on
-      // screen (not in exports); ✕ — its own colors again
-      const tintRow = document.createElement('div');
-      tintRow.className = 'layer-tint' + (layer.tint ? ' on' : '');
-      const tintInput = document.createElement('input');
-      tintInput.type = 'color';
-      tintInput.title = 'Цвет слоя';
-      tintInput.value = layer.tint || layer._lastTint || '#2563eb';
-      const tintOff = document.createElement('button');
-      tintOff.className = 'layer-tint-off';
-      tintOff.title = 'Убрать цвет слоя';
-      setIcon(tintOff, 'x');
-      tintOff.style.display = layer.tint ? '' : 'none';
-      const setTint = (tint, done) => {
-        layer.tint = tint;
-        if (tint) layer._lastTint = tint;
-        layer.applyVisualState();
-        if (done) {
-          this.render();
-          this.onTintChange(layer);
-        }
-      };
-      for (const el of [tintInput, tintOff]) {
-        el.addEventListener('click', e => e.stopPropagation());
-        el.addEventListener('pointerdown', e => e.stopPropagation());
-      }
-      tintInput.addEventListener('input', () => setTint(tintInput.value, false));
-      tintInput.addEventListener('change', () => setTint(tintInput.value, true));
-      tintOff.addEventListener('click', () => setTint(null, true));
-      for (const c of TINT_PRESETS) {
-        const b = document.createElement('button');
-        b.className = 'layer-tint-preset' + (layer.tint === c ? ' chosen' : '');
-        b.style.background = c;
-        b.title = 'Цвет слоя';
-        b.addEventListener('click', e => {
+      // its settings: on the layer in use
+      if (active) {
+        const more = part('button', 'lp-icon layer-more-btn', row);
+        more.title = 'Настройки слоя';
+        setIcon(more, 'ellipsis');
+        more.addEventListener('click', e => {
           e.stopPropagation();
-          setTint(c, true);
+          this.showPage('layer');
         });
-        b.addEventListener('pointerdown', e => e.stopPropagation());
-        tintRow.appendChild(b);
       }
-      // any other color
-      if (layer.tint && !TINT_PRESETS.includes(layer.tint)) tintInput.classList.add('chosen');
-      tintRow.appendChild(tintInput);
-      tintRow.appendChild(tintOff);
-
-      main.appendChild(nameEl);
-      const tied = isClipped(layers, layers.indexOf(layer));
-      const dark = layer.blend === 'multiply';
-      const note = tied ? (dark ? '↓ умножение' : '↓ поверх нижнего') : dark ? 'умножение' : '';
-      if (note) {
-        const noteEl = document.createElement('div');
-        noteEl.className = 'layer-note';
-        noteEl.textContent = note;
-        main.appendChild(noteEl);
-      }
-
-      const controls = document.createElement('div');
-      controls.className = 'layer-controls';
-
-      const visBtn = document.createElement('button');
-      setIcon(visBtn, layer.visible ? 'eye' : 'eye-off');
-      visBtn.className = 'vis-btn' + (layer.visible ? '' : ' hidden-layer');
-      visBtn.addEventListener('click', e => {
+      const eye = part('button', 'lp-icon vis-btn', row);
+      eye.title = layer.visible ? 'Скрыть' : 'Показать';
+      setIcon(eye, layer.visible ? 'eye' : 'eye-off');
+      eye.addEventListener('click', e => {
         e.stopPropagation();
         layer.visible = !layer.visible;
         layer.applyVisualState();
@@ -303,66 +410,20 @@ export class LayersPanel {
         this.onStructureChange(); // the timeline shows visibility too
         this.onChange();
       });
+      const grip = part('div', 'layer-grip', row);
+      setIcon(grip, 'grip-vertical');
+      this._wireGrip(grip, layer);
 
-      const delBtn = document.createElement('button');
-      setIcon(delBtn, 'trash-2');
-      delBtn.insertAdjacentHTML('beforeend', '<span>Удалить</span>');
-      delBtn.title = 'Удалить слой';
-      delBtn.disabled = layers.length <= 1;
-      delBtn.addEventListener('click', e => {
-        e.stopPropagation();
-        this.onDelete([layer]);
-      });
-
-      const copyBtn = document.createElement('button');
-      setIcon(copyBtn, 'copy');
-      copyBtn.insertAdjacentHTML('beforeend', '<span>Копия</span>');
-      copyBtn.title = 'Копия слоя';
-      copyBtn.addEventListener('click', e => {
-        e.stopPropagation();
-        this.onCopy([layer]);
-      });
-
-      // into the layer below — with those that belong to them (planMerge)
-      const below = layers[layers.indexOf(layer) - 1];
-      const mergeBtn = document.createElement('button');
-      setIcon(mergeBtn, 'merge');
-      mergeBtn.insertAdjacentHTML('beforeend', '<span>Слить</span>');
-      mergeBtn.title = 'Слить со слоем ниже';
-      mergeBtn.disabled = !below || Boolean(planMerge(layers, new Set([below, layer])).error);
-      mergeBtn.addEventListener('click', e => {
-        e.stopPropagation();
-        if (!mergeBtn.disabled) this.onMerge([below, layer]);
-      });
-
-      // its settings, opened under the row
-      const open = this.expanded === layer;
-      const moreBtn = document.createElement('button');
-      setIcon(moreBtn, 'ellipsis');
-      moreBtn.className = 'layer-more-btn' + (open ? ' open' : '');
-      moreBtn.title = 'Настройки слоя';
-      moreBtn.addEventListener('click', e => {
-        e.stopPropagation();
-        this.expanded = open ? null : layer;
-        // (the opacity at the bottom of the panel is then this layer's)
-        if (!open) this.layerManager.setActive(layer.id);
-        this.render();
-        this.onStructureChange();
-        if (!open) layer._rowEl?.scrollIntoView({ block: 'nearest' });
-      });
-
-      const check = document.createElement('span');
-      check.className = 'layer-check';
-      setIcon(check, 'check');
-      controls.appendChild(check);
-      controls.appendChild(visBtn);
-      controls.appendChild(moreBtn);
-
-      const afterHold = this._wireHold(row, layer);
+      const wasHold = this._wireHold(row, layer);
       row.addEventListener('click', () => {
-        if (afterHold()) return;
+        if (wasHold()) return;
         if (this.selected) {
           this.toggleSelect(layer);
+          return;
+        }
+        // the one in use tapped again: its settings
+        if (layer === this.layerManager.activeLayer) {
+          this.showPage('layer');
           return;
         }
         this.layerManager.setActive(layer.id);
@@ -370,100 +431,10 @@ export class LayersPanel {
         this.onChange();
         this.onPick(layer);
       });
-
-      // drag handle: pull the row up / down to restack the layer
-      const grip = document.createElement('div');
-      grip.className = 'layer-grip';
-      grip.title = 'Перетащите, чтобы поменять порядок';
-      setIcon(grip, 'grip-vertical');
-      this._wireDrag(grip, row, layer);
-
-      row.appendChild(grip);
-      row.appendChild(thumbEl);
-      row.appendChild(main);
-      row.appendChild(controls);
-      if (open) {
-        // under the row, with words: opacity, colour, merge, delete
-        const details = document.createElement('div');
-        details.className = 'layer-details';
-        details.addEventListener('click', e => e.stopPropagation());
-        const line = (label, el) => {
-          const l = document.createElement('div');
-          l.className = 'layer-detail';
-          const t = document.createElement('span');
-          t.className = 'layer-detail-label';
-          t.textContent = label;
-          l.appendChild(t);
-          l.appendChild(el);
-          details.appendChild(l);
-        };
-        const nameInput = document.createElement('input');
-        nameInput.type = 'text';
-        nameInput.className = 'layer-name-input';
-        nameInput.value = layer.name;
-        nameInput.maxLength = 60;
-        nameInput.enterKeyHint = 'done';
-        nameInput.addEventListener('keydown', e => {
-          e.stopPropagation(); // (no shortcuts while typing)
-          if (e.key === 'Enter') nameInput.blur();
-        });
-        nameInput.addEventListener('change', () => {
-          layer.name = nameInput.value.trim() || layer.name;
-          nameInput.value = layer.name;
-          nameEl.textContent = layer.name;
-          this.onStructureChange();
-          this.onChange();
-        });
-        line('Название', nameInput);
-        // one of a few words, the one in use marked
-        const choice = (options, value, set) => {
-          const box = document.createElement('div');
-          box.className = 'layer-choice';
-          for (const [v, text] of options) {
-            const b = document.createElement('button');
-            b.textContent = text;
-            b.classList.toggle('active', v === value);
-            b.setAttribute('aria-pressed', String(v === value));
-            b.addEventListener('click', () => {
-              if (v === value) return;
-              set(v);
-              layer.applyVisualState();
-              this.render();
-              this.onChange();
-            });
-            box.appendChild(b);
-          }
-          return box;
-        };
-        if (below) line('Где видно', choice([[false, 'Везде'], [true, 'Поверх нижнего']], Boolean(layer.clip), v => { layer.clip = v; }));
-        line('Наложение', choice([['normal', 'Обычное'], ['multiply', 'Умножение']], layer.blend, v => { layer.blend = v; }));
-        if (!tied) {
-          const shadeRow = document.createElement('div');
-          shadeRow.className = 'layer-actions';
-          const shadeBtn = document.createElement('button');
-          shadeBtn.className = 'layer-shade-btn';
-          shadeBtn.textContent = 'Слой для теней';
-          shadeBtn.title = 'Новый слой: виден только поверх этого и затемняет его';
-          shadeBtn.addEventListener('click', () => {
-            this.expanded = null;
-            this.onAddShade(layer);
-          });
-          shadeRow.appendChild(shadeBtn);
-          details.appendChild(shadeRow);
-        }
-        line('Цвет на экране', tintRow);
-        const actions = document.createElement('div');
-        actions.className = 'layer-actions';
-        actions.appendChild(copyBtn);
-        actions.appendChild(mergeBtn);
-        actions.appendChild(delBtn);
-        details.appendChild(actions);
-        row.appendChild(details);
-      }
-      this.listEl.appendChild(row);
-    }
+    });
     if (this.selected) this.selected = new Set(this.picked); // (some may be gone: undo)
     this._showSelected();
+    if (this.panelEl.dataset.page === 'layer') this._renderPage();
     this.onRendered();
   }
 }

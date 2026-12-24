@@ -158,39 +158,59 @@
 
     <div id="layersBackdrop"></div>
 
-    <aside id="layersPanel">
-      <div class="layers-panel-header">
-        <span id="layersTitle">Слои</span>
-        <button id="layersAllBtn" class="layers-word-btn">Все</button>
-        <button id="layersSelectBtn" class="layers-word-btn">Выбрать</button>
-        <button data-icon="x" id="layersCloseBtn" class="icon-btn small" title="Закрыть"></button>
-      </div>
-      <div class="layers-body">
+    <!-- the layers: a list; a layer's own settings and what's used now and
+         then are pages of their own in the same panel -->
+    <aside id="layersPanel" data-page="list">
+      <section class="lp-page" data-page="list">
+        <header class="lp-head">
+          <h2 id="layersTitle">Слои</h2>
+          <button id="layersAllBtn" class="lp-word">Все</button>
+          <button id="layersDoneBtn" class="lp-word">Готово</button>
+          <button data-icon="ellipsis" id="layersMoreBtn" class="lp-icon" title="Ещё"></button>
+          <button data-icon="plus" id="addLayerBtn" class="lp-icon" title="Добавить слой"></button>
+        </header>
         <div id="layersList"></div>
-        <!-- what to do: a column at the right -->
-        <div class="layers-side">
-          <button data-icon="plus" id="addLayerBtn" class="icon-btn small" title="Добавить слой"></button>
-          <button data-icon="image-plus" id="importImageBtn" data-native-tap class="icon-btn small" title="Вставить картинку"></button>
-          <button data-icon="video" id="importVideoBtn" data-native-tap class="icon-btn small" title="Слой из видео"></button>
-          <button data-icon="image" id="bgButton" class="icon-btn small" title="Фон (цвет или картинка)"></button>
-          <button data-icon="spline" id="guidesToggleBtn" class="icon-btn small active" title="Скрыть границы для заливки"></button>
-          <button data-icon="palette" id="layerColorsBtn" class="icon-btn small" title="Цвета слоёв"></button>
+        <button id="bgButton" class="lp-row lp-bg"><i id="bgSwatch"></i><span>Фон</span></button>
+        <!-- several layers picked out: what to do with them -->
+        <div class="lp-tiles lp-pick">
+          <button data-icon="merge" id="pickMergeBtn"><span>Слить</span></button>
+          <button data-icon="copy" id="pickCopyBtn"><span>Копия</span></button>
+          <button data-icon="eye-off" id="pickHideBtn"><span>Скрыть</span></button>
+          <button data-icon="trash-2" id="pickDeleteBtn" class="danger"><span>Удалить</span></button>
         </div>
-      </div>
-      <!-- the picked layer's opacity -->
-      <div class="layers-foot">
-        <span id="layerOpacityLabel" class="layers-foot-label">100%</span>
-        <button id="layerOpacityDownBtn" class="size-step" title="Прозрачнее">−</button>
-        <input type="range" id="layerOpacitySlider" class="fill-slider" min="0" max="100" value="100" title="Непрозрачность слоя">
-        <button id="layerOpacityUpBtn" class="size-step" title="Плотнее">+</button>
-      </div>
-      <!-- several layers picked out: what to do with them -->
-      <div class="layers-pick">
-        <button data-icon="merge" id="pickMergeBtn"><span>Объединить</span></button>
-        <button data-icon="copy" id="pickCopyBtn"><span>Копия</span></button>
-        <button data-icon="eye-off" id="pickHideBtn"><span>Скрыть</span></button>
-        <button data-icon="trash-2" id="pickDeleteBtn"><span>Удалить</span></button>
-      </div>
+      </section>
+
+      <section class="lp-page" data-page="layer">
+        <header class="lp-head">
+          <button data-icon="chevron-left" class="lp-icon lp-back" title="К слоям"></button>
+          <input type="text" id="layerNameInput" maxlength="60" enterkeyhint="done" autocomplete="off" aria-label="Название слоя">
+        </header>
+        <div class="lp-row lp-opacity">
+          <input type="range" id="layerOpacitySlider" class="fill-slider" min="0" max="100" value="100" title="Непрозрачность слоя">
+          <span id="layerOpacityLabel">100%</span>
+        </div>
+        <button id="layerClipBtn" class="lp-row lp-check"><span>Только поверх нижнего</span></button>
+        <button id="layerMultiplyBtn" class="lp-row lp-check"><span>Умножение</span></button>
+        <button id="layerShadeBtn" class="lp-row"><span>Добавить слой теней</span></button>
+        <div class="lp-row"><span>Подкраска</span><div id="layerTint"></div></div>
+        <div class="lp-tiles">
+          <button data-icon="copy" id="layerCopyBtn"><span>Копия</span></button>
+          <button data-icon="merge" id="layerMergeBtn"><span>Слить вниз</span></button>
+          <button data-icon="trash-2" id="layerDeleteBtn" class="danger"><span>Удалить</span></button>
+        </div>
+      </section>
+
+      <section class="lp-page" data-page="more">
+        <header class="lp-head">
+          <button data-icon="chevron-left" class="lp-icon lp-back" title="К слоям"></button>
+          <h2>Ещё</h2>
+        </header>
+        <button id="layersSelectBtn" class="lp-row"><span>Выбрать несколько</span></button>
+        <button id="importImageBtn" data-native-tap class="lp-row"><span>Вставить картинку</span></button>
+        <button id="importVideoBtn" data-native-tap class="lp-row"><span>Слой из видео</span></button>
+        <button id="guidesToggleBtn" class="lp-row lp-check active"><span>Границы для заливки</span></button>
+        <button id="layerColorsBtn" class="lp-row lp-check"><span>Подкраска слоёв</span></button>
+      </section>
     </aside>
 
     <footer id="timelineBar">
