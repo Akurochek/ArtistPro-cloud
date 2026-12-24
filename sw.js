@@ -1,7 +1,7 @@
 // own prefix: the computer version (artist-cache-*) may share the origin
 const CACHE_PREFIX = 'artist-cloud-';
 // bump with every change: a new version is fetched whole, in the background
-const CACHE_NAME = `${CACHE_PREFIX}v112`;
+const CACHE_NAME = `${CACHE_PREFIX}v113`;
 
 const APP_SHELL = [
   './',
@@ -43,6 +43,7 @@ const APP_SHELL = [
   './js/Liquify.js',
   './js/VideoImport.js',
   './js/VideoImportDialog.js',
+  './js/VideoEditor.js',
   './js/VideoPlacement.js',
   './js/ViewTransform.js',
   './js/Warp.js',

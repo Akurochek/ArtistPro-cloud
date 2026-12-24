@@ -321,29 +321,47 @@
   <input type="file" id="videoFileInput" accept="video/*" style="display:none">
   <input type="file" id="imageFileInput" accept="image/*" style="display:none">
 
+  <!-- a video being imported: which piece, which part, how fast -->
+  <div id="videoEditor">
+    <header class="ve-head">
+      <button data-icon="x" id="veCancelBtn" class="ve-icon" title="Отмена"></button>
+      <h2>Видео</h2>
+      <button id="veOkBtn">Далее</button>
+    </header>
+    <div id="veStage"></div>
+    <div class="ve-foot">
+      <div class="ve-line">
+        <button data-icon="play" id="vePlayBtn" class="ve-icon" title="Смотреть"></button>
+        <div id="veInfo"></div>
+        <button id="veZoomBtn">Крупнее</button>
+      </div>
+      <div id="veStrip">
+        <canvas id="vePics"></canvas>
+        <div id="veWindow"><i></i><i></i></div>
+        <div id="veHead"></div>
+      </div>
+      <div class="ve-line ve-times">
+        <button data-icon="chevron-left" id="veStartLess" class="ve-icon" title="Начало раньше"></button>
+        <span id="veStartLabel">0:00,0</span>
+        <button data-icon="chevron-right" id="veStartMore" class="ve-icon" title="Начало позже"></button>
+        <b></b>
+        <button data-icon="chevron-left" id="veEndLess" class="ve-icon" title="Конец раньше"></button>
+        <span id="veEndLabel">0:00,0</span>
+        <button data-icon="chevron-right" id="veEndMore" class="ve-icon" title="Конец позже"></button>
+      </div>
+      <div class="ve-line"><span>Кадр</span><div id="veCropMode" class="ve-choice"><button data-v="all">Весь</button><button data-v="free">Свободно</button><button data-v="canvas">Под холст</button></div></div>
+      <div class="ve-line"><span>Скорость</span><div id="veSpeed" class="ve-choice"><button data-v="0.5">0,5×</button><button data-v="1">1×</button><button data-v="2">2×</button></div></div>
+      <div class="ve-line"><span>Кадров в сек.</span><div id="veFps" class="ve-choice"><button data-v="4">4</button><button data-v="6">6</button><button data-v="12">12</button></div></div>
+      <button id="veTraceBtn" class="ve-line"><span>Полупрозрачным, для обводки</span></button>
+    </div>
+  </div>
+  <!-- (the video itself lies between: VideoEditor.js) -->
+  <div id="veTouch"><div id="veCrop"><i></i><i></i><i></i><i></i></div></div>
+
   <div id="videoImportModal" class="modal-overlay">
     <div class="modal-box">
       <h2>Слой из видео</h2>
-      <div id="videoImportSettings">
-        <div id="videoImportDuration" class="video-import-note"></div>
-        <div class="custom-size">
-          <label>Начало, с
-            <input type="number" id="videoStartInput" min="0" step="0.1" value="0">
-          </label>
-          <label>Конец, с
-            <input type="number" id="videoEndInput" min="0" step="0.1" value="0">
-          </label>
-        </div>
-        <div id="videoRatePresets" class="presets"></div>
-        <label class="video-import-check">
-          <input type="checkbox" id="videoTraceInput" checked>
-          Для обводки: полупрозрачный, рисовать на слое сверху
-        </label>
-        <div id="videoImportEstimate" class="video-import-note"></div>
-        <button id="videoImportOkBtn" class="primary-btn">Импортировать</button>
-        <button id="videoImportCancelBtn" class="secondary-btn">Отмена</button>
-      </div>
-      <div id="videoImportProgress" style="display:none">
+      <div id="videoImportProgress">
         <div id="videoImportProgressLabel" class="export-progress-label">Импорт…</div>
         <div class="export-progress-track">
           <div id="videoImportProgressBar" class="export-progress-bar"></div>

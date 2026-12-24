@@ -60,7 +60,9 @@ export function drawPlaced(ctx, source, p, k, ox = 0, oy = 0) {
   ctx.scale(p.scale, p.scale);
   // mirrored: flipX left-right, flipY top-bottom (in the picture's own frame)
   ctx.scale(p.flipX ? -1 : 1, p.flipY ? -1 : 1);
-  ctx.drawImage(source, -p.w / 2, -p.h / 2, p.w, p.h);
+  const c = p.crop;
+  if (c) ctx.drawImage(source, c.x, c.y, c.w, c.h, -p.w / 2, -p.h / 2, p.w, p.h);
+  else ctx.drawImage(source, -p.w / 2, -p.h / 2, p.w, p.h);
   ctx.restore();
 }
 
@@ -68,8 +70,9 @@ export function drawPlaced(ctx, source, p, k, ox = 0, oy = 0) {
 // (shown at `start` seconds) or any image drawImage() takes
 // stage: the element that moves with the view (the preview goes in it);
 // navigate(prev, cur): moves the view by a two-finger step (client points)
-// — for two fingers put down outside the picture
-export function placeVideo({ source, docWidth, docHeight, start = 0, initialFit = 'fill', stage, canvasWrap, appEl, toDoc, navigate = null }) {
+// — for two fingers put down outside the picture;
+// crop: only this part of the source ({ x, y, w, h }, parts of 1), or null
+export function placeVideo({ source, docWidth, docHeight, start = 0, crop = null, initialFit = 'fill', stage, canvasWrap, appEl, toDoc, navigate = null }) {
   const isVideo = source instanceof HTMLVideoElement;
   const bar = document.getElementById('placeBar');
   const buttons = {
@@ -83,10 +86,19 @@ export function placeVideo({ source, docWidth, docHeight, start = 0, initialFit 
     ok: document.getElementById('placeOkBtn'),
   };
 
-  const vw = (isVideo ? source.videoWidth : source.naturalWidth || source.width) || docWidth;
-  const vh = (isVideo ? source.videoHeight : source.naturalHeight || source.height) || docHeight;
+  const fullW = (isVideo ? source.videoWidth : source.naturalWidth || source.width) || docWidth;
+  const fullH = (isVideo ? source.videoHeight : source.naturalHeight || source.height) || docHeight;
+  // (whole pixels of the source)
+  const part = crop && {
+    x: Math.round(crop.x * fullW),
+    y: Math.round(crop.y * fullH),
+    w: Math.max(1, Math.min(fullW - Math.round(crop.x * fullW), Math.round(crop.w * fullW))),
+    h: Math.max(1, Math.min(fullH - Math.round(crop.y * fullH), Math.round(crop.h * fullH))),
+  };
+  const vw = part ? part.w : fullW;
+  const vh = part ? part.h : fullH;
   const base = Math.min(docWidth / vw, docHeight / vh);
-  const p = { cx: docWidth / 2, cy: docHeight / 2, w: vw * base, h: vh * base, scale: 1, rotation: 0, flipX: false, flipY: false };
+  const p = { cx: docWidth / 2, cy: docHeight / 2, w: vw * base, h: vh * base, scale: 1, rotation: 0, flipX: false, flipY: false, crop: part };
   let fitMode = 'fill'; // re-applied after a 90° turn; null once moved by hand
 
   function applyFit(mode) {
@@ -121,7 +133,8 @@ export function placeVideo({ source, docWidth, docHeight, start = 0, initialFit 
 
   function capturePreview() {
     pctx.clearRect(0, 0, preview.width, preview.height);
-    pctx.drawImage(source, 0, 0, preview.width, preview.height);
+    if (part) pctx.drawImage(source, part.x, part.y, part.w, part.h, 0, 0, preview.width, preview.height);
+    else pctx.drawImage(source, 0, 0, preview.width, preview.height);
     const lw = Math.max(2, Math.round(Math.max(preview.width, preview.height) / 300));
     const dash = lw * 4;
     pctx.save();

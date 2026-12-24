@@ -962,39 +962,9 @@ html, body {
   transition: width 0.15s ease-out;
 }
 
-.video-import-note {
-  font-size: 13px;
-  color: #bbb;
-  margin: 4px 0 10px;
-}
-
-.video-import-note.warn {
-  color: #f0b44c;
-}
-
-.video-import-check {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  color: #ddd;
-  margin: 10px 0 4px;
-}
-
 #videoImportProgress .secondary-btn {
   width: 100%;
   margin-top: 12px;
-}
-
-#videoImportSettings {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-#videoImportSettings .video-import-note,
-#videoImportSettings .video-import-check {
-  margin: 0;
 }
 
 /* video placement step: move / pinch / rotate the video before import */
@@ -3181,4 +3151,260 @@ input.tween-count {
 #layersPanel.open ~ #timelineBar .brush-kind-row,
 #layersPanel.open ~ #timelineBar .brush-size-row {
   visibility: hidden;
+}
+
+/* ---- a video being imported: the picture big, under it the strip to trim
+   it by and a few choices ---- */
+#videoEditor {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: none;
+  flex-direction: column;
+  box-sizing: border-box;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background: #141416;
+  color: #f2f2f2;
+  font-size: 15px;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
+}
+#videoEditor.open {
+  display: flex;
+}
+#videoEditor button {
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.ve-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  padding: 4px 8px;
+}
+.ve-head h2 {
+  flex: 1 1 auto;
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+#videoEditor .ve-icon {
+  flex: 0 0 auto;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.ve-icon svg.icon {
+  width: 21px;
+  height: 21px;
+}
+#videoEditor #veOkBtn {
+  height: 36px;
+  margin: 4px;
+  padding: 0 18px;
+  border-radius: 18px;
+  background: #4a7dff;
+  font-weight: 600;
+}
+#videoEditor #veOkBtn:disabled {
+  opacity: 0.35;
+}
+#veStage {
+  flex: 1 1 0;
+  min-height: 90px;
+}
+.ve-foot {
+  flex: 0 0 auto;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 0 14px 8px;
+}
+.ve-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+}
+.ve-line > span {
+  color: #b8b8be;
+}
+#vePlayBtn {
+  margin-left: -12px;
+}
+#veInfo {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: #98989f;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+#veInfo.warn {
+  color: #f0b44c;
+}
+#videoEditor #veZoomBtn {
+  min-height: 44px;
+  padding: 0;
+  color: #7fa6ff;
+}
+#veStrip {
+  position: relative;
+  height: 52px;
+  padding: 0 14px;
+  overflow: hidden;
+  border-radius: 8px;
+  touch-action: none;
+}
+#vePics {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: #26262a;
+}
+/* the piece taken: light, with a handle at each side; the rest darkened */
+#veWindow {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  margin-left: 14px;
+  box-shadow: inset 0 3px #ffd23f, inset 0 -3px #ffd23f, 0 0 0 1000px rgba(20, 20, 22, 0.66);
+}
+#veWindow i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 14px;
+  background: #ffd23f;
+}
+#veWindow i::after {
+  content: '';
+  position: absolute;
+  left: 6px;
+  top: 17px;
+  bottom: 17px;
+  width: 2px;
+  border-radius: 1px;
+  background: rgba(0, 0, 0, 0.55);
+}
+#veWindow i:first-child {
+  right: 100%;
+  border-radius: 8px 0 0 8px;
+}
+#veWindow i:last-child {
+  left: 100%;
+  border-radius: 0 8px 8px 0;
+}
+#veHead {
+  position: absolute;
+  left: 13px;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: #fff;
+  box-shadow: 0 0 3px rgba(0, 0, 0, 0.7);
+}
+.ve-times {
+  gap: 0;
+  margin: 0 -10px;
+  font-variant-numeric: tabular-nums;
+}
+.ve-times > span {
+  min-width: 56px;
+  color: #f2f2f2;
+  text-align: center;
+}
+.ve-times > b {
+  flex: 1 1 auto;
+}
+.ve-times .ve-icon {
+  color: #98989f;
+}
+.ve-choice {
+  display: flex;
+  padding: 2px;
+  border-radius: 10px;
+  background: #242428;
+}
+#videoEditor .ve-choice button {
+  min-width: 52px;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 8px;
+  color: #b8b8be;
+  font-size: 14px;
+}
+#videoEditor .ve-choice button.active {
+  background: #4a4a50;
+  color: #fff;
+}
+#videoEditor #veTraceBtn {
+  width: 100%;
+  padding: 0;
+  text-align: left;
+}
+#veTraceBtn::after {
+  content: '';
+  box-sizing: border-box;
+  width: 44px;
+  height: 26px;
+  border-radius: 13px;
+  background: radial-gradient(circle at 13px 13px, #fff 10.5px, transparent 11px) #4a4a50;
+}
+#veTraceBtn.active::after {
+  background: radial-gradient(circle at 31px 13px, #fff 10.5px, transparent 11px) #4a7dff;
+}
+
+/* over the video: the frame that's kept */
+#veTouch {
+  position: fixed;
+  z-index: 102;
+  display: none;
+  overflow: hidden;
+  touch-action: none;
+}
+#videoEditor.open ~ #veTouch {
+  display: block;
+}
+#veCrop {
+  position: absolute;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.8), 0 0 0 2000px rgba(20, 20, 22, 0.7);
+  pointer-events: none;
+}
+#veCrop i {
+  position: absolute;
+  width: 20px;
+  height: 20px;
+  border: 0 solid #fff;
+}
+#veCrop i:nth-child(1) { left: -3px; top: -3px; border-width: 3px 0 0 3px; }
+#veCrop i:nth-child(2) { right: -3px; top: -3px; border-width: 3px 3px 0 0; }
+#veCrop i:nth-child(3) { left: -3px; bottom: -3px; border-width: 0 0 3px 3px; }
+#veCrop i:nth-child(4) { right: -3px; bottom: -3px; border-width: 0 3px 3px 0; }
+
+/* a phone on its side: the picture at the left, the rest at the right */
+@media (orientation: landscape) and (max-height: 520px) {
+  #videoEditor.open {
+    display: grid;
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) minmax(300px, 46%);
+  }
+  .ve-head {
+    grid-column: 1 / 3;
+  }
+  #veStage {
+    min-height: 0;
+  }
+  .ve-foot {
+    min-height: 0;
+    overflow-y: auto;
+  }
 }

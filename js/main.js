@@ -2855,8 +2855,8 @@ export async function startEditor(choice) {
     stopPlayback();
     if (floatingFragment) clearSelection();
     // (fetched the first time a video is imported)
-    const [{ openVideo, extractFrames, hasTransparency }, { openVideoImportDialog, showVideoImportProgress, hideVideoImportDialog }] = await Promise.all([
-      import('./VideoImport.js'), import('./VideoImportDialog.js'),
+    const [{ openVideo, extractFrames, hasTransparency }, { showVideoImportProgress }, { openVideoEditor }] = await Promise.all([
+      import('./VideoImport.js'), import('./VideoImportDialog.js'), import('./VideoEditor.js'),
     ]);
     // the clip starts on the frame you're on
     const at = layerManager.playhead;
@@ -2869,24 +2869,27 @@ export async function startEditor(choice) {
       return;
     }
     try {
-      const settings = await openVideoImportDialog(opened.duration);
-      if (!settings) return;
-      hideVideoImportDialog();
-
-      // position / scale / rotate it over the canvas — one transform for the whole clip
       setLayersPanelOpen(false);
-      const placement = await placeVideo({
-        source: opened.video,
-        docWidth,
-        docHeight,
-        start: settings.start,
-        stage: layerStack,
-        canvasWrap,
-        appEl: document.getElementById('app'),
-        toDoc: (x, y) => view.screenToDocument(x, y, viewportCenter()),
-        navigate: navigateByStep,
-      });
-      if (!placement) return;
+      let settings = null;
+      let placement = null;
+      while (!placement) {
+        settings = await openVideoEditor(opened, file, { canvasRatio: docWidth / docHeight, before: settings });
+        if (!settings) return;
+        // position / scale / rotate it over the canvas — one transform for
+        // the whole clip. Cancelled: back to the step before
+        placement = await placeVideo({
+          source: opened.video,
+          docWidth,
+          docHeight,
+          start: settings.start,
+          crop: settings.crop,
+          stage: layerStack,
+          canvasWrap,
+          appEl: document.getElementById('app'),
+          toDoc: (x, y) => view.screenToDocument(x, y, viewportCenter()),
+          navigate: navigateByStep,
+        });
+      }
       // JPEG is far smaller but has no transparency — only usable when the
       // video leaves no part of the canvas uncovered
       // (nor when the video itself is see-through somewhere)
@@ -2906,7 +2909,7 @@ export async function startEditor(choice) {
           encoding,
           start: settings.start,
           end: settings.end,
-          step: 1 / settings.fps,
+          step: settings.speed / settings.fps,
           ticksPerFrame: settings.ticks,
           onProgress: progress.update,
           isCancelled: progress.isCancelled,
