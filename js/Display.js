@@ -99,6 +99,23 @@ export class Display {
     return { x0, y0, x1, y1 };
   }
 
+  // One tile exactly in its place (stretched to overlap the next one, its
+  // far edge moved and lines had a small step at every tile border). Its
+  // edges are soft when drawn scaled, so between two tiles a hairline of
+  // paper would show: the last row / column of pixels goes on under the
+  // next tile for most of a screen pixel. at(tx, ty): is there a tile
+  _drawTile(ctx, t, size, at) {
+    const c = t.canvas;
+    const x = t.tx * size;
+    const y = t.ty * size;
+    ctx.drawImage(c, x, y, size, size);
+    const pad = 0.75 / (this.view.scale * this.pixelRatio);
+    const px = size / c.width;
+    const py = size / c.height;
+    if (at(t.tx + 1, t.ty)) ctx.drawImage(c, c.width - 1, 0, 1, c.height, x + size - px, y, px + pad, size);
+    if (at(t.tx, t.ty + 1)) ctx.drawImage(c, 0, c.height - 1, c.width, 1, x, y + size - py, size, py + pad);
+  }
+
   // a frame's tiles inside the visible box (document units vis)
   _drawFrame(ctx, layer, frame, vis) {
     const dpr = layer.dpr;
@@ -107,12 +124,10 @@ export class Display {
     const t1x = Math.floor((vis.x1 * dpr) / TILE);
     const t1y = Math.floor((vis.y1 * dpr) / TILE);
     const size = TILE / dpr;
-    // overlap each tile half a screen pixel into the next: drawn scaled,
-    // tile edges would otherwise leave hairline gaps
-    const pad = 0.5 / this.view.scale;
+    const at = (x, y) => frame.tiles.get(`${x},${y}`)?.canvas;
     for (const t of frame.tiles.values()) {
       if (!t.canvas || t.tx < t0x || t.tx > t1x || t.ty < t0y || t.ty > t1y) continue;
-      ctx.drawImage(t.canvas, t.tx * size, t.ty * size, size + pad, size + pad);
+      this._drawTile(ctx, t, size, at);
     }
   }
 
@@ -124,10 +139,11 @@ export class Display {
     const t1x = Math.floor((vis.x1 * dpr) / TILE);
     const t1y = Math.floor((vis.y1 * dpr) / TILE);
     const size = TILE / dpr;
-    const pad = 0.5 / this.view.scale;
+    const there = new Set(frame.preview.tiles.filter(t => t.canvas.width).map(t => `${t.tx},${t.ty}`));
+    const at = (x, y) => there.has(`${x},${y}`);
     for (const t of frame.preview.tiles) {
       if (!t.canvas.width || t.tx < t0x || t.tx > t1x || t.ty < t0y || t.ty > t1y) continue;
-      ctx.drawImage(t.canvas, t.tx * size, t.ty * size, size + pad, size + pad);
+      this._drawTile(ctx, t, size, at);
     }
   }
 
