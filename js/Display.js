@@ -82,7 +82,9 @@ export class Display {
     const v = this.view;
     const pr = this.pixelRatio;
     ctx.setTransform(pr, 0, 0, pr, 0, 0);
-    ctx.translate(this.cssWidth / 2 + v.panX, this.cssHeight / 2 + v.panY);
+    ctx.translate(this.cssWidth / 2, this.cssHeight / 2);
+    if (v.mirrored) ctx.scale(-1, 1);
+    ctx.translate(v.panX, v.panY);
     ctx.rotate(v.rotation);
     ctx.scale(v.scale, v.scale);
     ctx.translate(-this.docWidth / 2, -this.docHeight / 2);
@@ -95,7 +97,7 @@ export class Display {
     const sin = Math.sin(-v.rotation);
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const [sx, sy] of [[0, 0], [this.cssWidth, 0], [0, this.cssHeight], [this.cssWidth, this.cssHeight]]) {
-      const vx = sx - this.cssWidth / 2 - v.panX;
+      const vx = (sx - this.cssWidth / 2) * v.spin - v.panX;
       const vy = sy - this.cssHeight / 2 - v.panY;
       const x = (vx * cos - vy * sin) / v.scale + this.docWidth / 2;
       const y = (vx * sin + vy * cos) / v.scale + this.docHeight / 2;

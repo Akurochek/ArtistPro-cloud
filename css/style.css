@@ -2787,6 +2787,19 @@ input.tween-count {
   color: #f2f2f2;
   font-variant-numeric: tabular-nums;
 }
+/* the mirrored view: at the other end of that row */
+#timelineBar #mirrorBtn {
+  width: 44px;
+  height: 44px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: rgba(36, 36, 36, 0.78);
+  color: #e6e6e6;
+}
+#timelineBar #mirrorBtn.active {
+  background: #4a7dff;
+  color: #fff;
+}
 
 /* (dark lines on dark squares couldn't be seen) */
 

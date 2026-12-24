@@ -843,6 +843,22 @@ export async function startEditor(choice) {
     applyView();
   }
 
+  // mirrored: only how it's looked at — mistakes show at once that way
+  const mirrorBtns = [document.getElementById('mirrorBtn'), document.getElementById('mirrorMenuBtn')];
+  for (const btn of mirrorBtns) {
+    btn.addEventListener('click', () => {
+      // (a stroke or a gesture under way: not in the middle of it)
+      if (mode !== 'idle') return;
+      view.mirrored = !view.mirrored;
+      for (const b of mirrorBtns) {
+        b.classList.toggle('active', view.mirrored);
+        b.setAttribute('aria-pressed', String(view.mirrored));
+      }
+      dlog('mirror', { on: view.mirrored });
+      applyView();
+    });
+  }
+
   // bars over the canvas (selection, tween, placing) keep above the timeline
   const syncTimelineHeight = () => document.getElementById('app').style.setProperty('--timeline-h', `${timelineHeight()}px`);
   if (typeof ResizeObserver !== 'undefined') new ResizeObserver(syncTimelineHeight).observe(timelineBarEl);
@@ -1660,7 +1676,7 @@ export async function startEditor(choice) {
       x: g.start.x + c.x - g.c.x,
       y: g.start.y + c.y - g.c.y,
       scale: Math.max(0.02, g.start.scale * (distance(a, b) / (g.dist || 1))),
-      rotation: g.start.rotation + angle(a, b) - g.angle,
+      rotation: g.start.rotation + (angle(a, b) - g.angle) * view.spin,
     };
     display.invalidate();
     drawSelectionOutline();
@@ -2248,7 +2264,7 @@ export async function startEditor(choice) {
     const curDoc = view.screenToDocument(curCentroid.x, curCentroid.y, vc);
 
     liveScale = Math.min(10, Math.max(0.1, liveScale * (curDist / transformPrev.dist)));
-    liveRotation += curAngle - transformPrev.angle;
+    liveRotation += (curAngle - transformPrev.angle) * view.spin;
     liveOffset = {
       x: liveOffset.x + (curDoc.x - prevDoc.x),
       y: liveOffset.y + (curDoc.y - prevDoc.y),
@@ -2551,7 +2567,7 @@ export async function startEditor(choice) {
     if (d0 < 1) return;
     const anchorDoc = view.screenToDocument(c0.x, c0.y, vc);
     view.setScaleClamped(view.scale * (distance(cur[0], cur[1]) / d0));
-    view.rotation += angle(cur[0], cur[1]) - angle(prev[0], prev[1]);
+    view.rotation += (angle(cur[0], cur[1]) - angle(prev[0], prev[1])) * view.spin;
     view.reanchor(vc, anchorDoc, c1.x, c1.y);
     applyView();
   }
@@ -2572,7 +2588,7 @@ export async function startEditor(choice) {
     const anchorDoc = view.screenToDocument(navPrev.centroid.x, navPrev.centroid.y, vc);
 
     view.setScaleClamped(view.scale * scaleFactor);
-    view.rotation += deltaAngle;
+    view.rotation += deltaAngle * view.spin;
     view.reanchor(vc, anchorDoc, curCentroid.x, curCentroid.y);
     applyView();
     if (performance.now() - lastNavLog > 200) {
@@ -4847,7 +4863,7 @@ export async function startEditor(choice) {
     const anchorDoc = view.screenToDocument(e.clientX, e.clientY, vc);
 
     if (e.shiftKey) {
-      view.rotation += e.deltaY * 0.002;
+      view.rotation += e.deltaY * 0.002 * view.spin;
     } else {
       view.setScaleClamped(view.scale * Math.exp(-e.deltaY * 0.001));
     }
