@@ -4194,7 +4194,7 @@ export async function startEditor(choice) {
       return;
     }
 
-    // choice === 'mp4'
+    // choice === 'mp4' or 'mp4-4k'
     if (!isMp4ExportSupported()) {
       alert('Экспорт в MP4 не поддерживается в этом браузере');
       hideExportDialog();
@@ -4204,10 +4204,11 @@ export async function startEditor(choice) {
     try {
       const te = performance.now();
       const blob = await exportAnimationMp4(layerManager, {
+        uhd: choice === 'mp4-4k',
         onProgress: (current, total) => updateExportProgress(current, total),
       });
-      perf('export-mp4', te, { ticks: layerManager.totalDuration, mb: +(blob.size / 1048576).toFixed(1) });
-      await deliver(blob, `artist-animation-${Date.now()}.mp4`);
+      perf('export-' + choice, te, { ticks: layerManager.totalDuration, mb: +(blob.size / 1048576).toFixed(1) });
+      await deliver(blob, `artist-animation${choice === 'mp4-4k' ? '-4k' : ''}-${Date.now()}.mp4`);
     } catch (e) {
       failed('Не удалось создать MP4', e);
     }

@@ -146,7 +146,21 @@ function avcCBox(descriptionBytes) {
   return box('avcC', descriptionBytes);
 }
 
-function avc1Box(width, height, avcC) {
+// which colours the numbers in the video stand for (WebCodecs tells how it
+// turned the picture into them): left out, a player guesses and the
+// colours may come out slightly off. null: not known
+const PRIMARIES = { bt709: 1, bt470bg: 5, smpte170m: 6, bt2020: 9, smpte432: 12 };
+const TRANSFER = { bt709: 1, smpte170m: 6, linear: 8, 'iec61966-2-1': 13 };
+const MATRIX = { rgb: 0, bt709: 1, bt470bg: 5, smpte170m: 6, 'bt2020-ncl': 9 };
+function colrBox(color) {
+  const m = MATRIX[color?.matrix];
+  if (m === undefined) return new Uint8Array(0);
+  return box('colr', strBytes('nclx'),
+    u16be(PRIMARIES[color.primaries] ?? 2), u16be(TRANSFER[color.transfer] ?? 2), u16be(m),
+    u8(color.fullRange ? 0x80 : 0));
+}
+
+function avc1Box(width, height, avcC, colr) {
   const compressorName = new Uint8Array(32);
   return box('avc1',
     u8(0, 0, 0, 0, 0, 0),
@@ -163,6 +177,7 @@ function avc1Box(width, height, avcC) {
     u16be(0x0018),
     i16be(-1),
     avcC,
+    colr,
   );
 }
 
@@ -230,7 +245,7 @@ const UNITS_PER_FRAME = 1000;
 // (constant frame rate); timescale: frames per second.
 // description: AVCDecoderConfigurationRecord bytes (WebCodecs gives this to
 // you directly via the encoder's output metadata).
-export function muxMp4({ width, height, timescale, durationTicks, samples, description }) {
+export function muxMp4({ width, height, timescale, durationTicks, samples, description, color = null }) {
   const sizes = samples.map(s => s.data.length);
   const mdatPayload = concatBytes(samples.map(s => s.data));
   const keys = samples.flatMap((s, i) => (s.key ? [i] : []));
@@ -238,7 +253,7 @@ export function muxMp4({ width, height, timescale, durationTicks, samples, descr
   durationTicks *= UNITS_PER_FRAME;
 
   const avcC = avcCBox(description);
-  const avc1 = avc1Box(width, height, avcC);
+  const avc1 = avc1Box(width, height, avcC, colrBox(color));
   const stsd = stsdBox(avc1);
   const stts = sttsBox(samples.length, UNITS_PER_FRAME);
   const stss = stssBox(keys);
@@ -312,7 +327,7 @@ export class StreamingMp4Writer {
     await this._append(bytes);
   }
 
-  async finish(description, durationTicks) {
+  async finish(description, durationTicks, color = null) {
     const timescale = this.timescale * UNITS_PER_FRAME;
     durationTicks *= UNITS_PER_FRAME;
     const totalPayload = this.offset - this.mdatPayloadOffset;
@@ -320,7 +335,7 @@ export class StreamingMp4Writer {
     await this.writable.write({ type: 'write', position: this.mdatHeaderOffset, data: u32be(mdatSize) });
 
     const avcC = avcCBox(description);
-    const avc1 = avc1Box(this.width, this.height, avcC);
+    const avc1 = avc1Box(this.width, this.height, avcC, colrBox(color));
     const stsd = stsdBox(avc1);
     const stts = sttsBox(this.sizes.length, UNITS_PER_FRAME);
     const stss = stssBox(this.keys);

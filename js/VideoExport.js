@@ -29,9 +29,22 @@ async function tryOpenOpfsStream() {
   }
 }
 
-const FPS = 12; // matches the app's playback tick rate (setInterval(...,1000/12))
+const TICKS = 12; // the animation's own pace (playback: 12 a second)
+// in the video every tick is shown twice: 24 frames a second is what
+// YouTube and video editors expect, and the motion stays the same
+const REPEAT = 2;
+const FPS = TICKS * REPEAT;
 const FRAME_DURATION_US = 1_000_000 / FPS;
-const KEYFRAME_INTERVAL = FPS * 2;
+const KEYFRAME_INTERVAL = FPS;
+
+// bits a second: thin lines on plain paper show compression first, and the
+// sites compress the video once more. (An upper bound: still pictures take less)
+const BITRATE = 20_000_000;
+const BITRATE_UHD = 60_000_000;
+// the MP4 written here can't be over 4 GB; without a file to stream into
+// all of it is in memory
+const MAX_BYTES = 3_500_000_000;
+const MAX_BYTES_IN_MEMORY = 500_000_000;
 
 // H.264 level determines the max frame size (in 16x16 macroblocks) a decoder
 // is required to handle — level 3.1 (the common "safe default" people copy)
@@ -41,8 +54,9 @@ const KEYFRAME_INTERVAL = FPS * 2;
 // encoder just fails the actual encode task with a generic error instead.
 // Level 5.1 (0x33) covers up to 36864 MB, well past MAX_BACKING_DIMENSION's
 // 2048x2048 (16384 MB) cap, so every canvas this app can produce fits.
-// Profile still varies for hardware-support breadth (Baseline first).
-const CODEC_CANDIDATES = ['avc1.420033', 'avc1.4d0033', 'avc1.640033'];
+// The best profile first (High: finer at the same size); one that fails is
+// followed by the next, Baseline works about everywhere.
+const CODEC_CANDIDATES = ['avc1.640033', 'avc1.4d0033', 'avc1.420033'];
 
 export function isMp4ExportSupported() {
   return typeof VideoEncoder !== 'undefined' && typeof VideoFrame !== 'undefined';
@@ -214,38 +228,66 @@ export async function exportCurrentFramePNG(layerManager, { transparent = false 
   return await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
 }
 
-async function pickCodecConfig(width, height) {
+async function codecConfigs(width, height, bitrate) {
+  const out = [];
   for (const codec of CODEC_CANDIDATES) {
-    const config = { codec, width, height, bitrate: 4_000_000, framerate: FPS, avc: { format: 'avc' } };
+    const config = { codec, width, height, bitrate, bitrateMode: 'variable', latencyMode: 'quality', framerate: FPS, avc: { format: 'avc' } };
     try {
-      const result = await VideoEncoder.isConfigSupported(config);
-      if (result.supported) return config;
+      if ((await VideoEncoder.isConfigSupported(config)).supported) out.push(config);
     } catch {
       // try the next candidate
     }
   }
-  return null;
+  return out;
+}
+
+// the 4K size for a picture this shape: 2160 the short way, at most 3840 the long one
+function uhdSize(w, h) {
+  const k = Math.min(2160 / Math.min(w, h), 3840 / Math.max(w, h));
+  const near16 = n => Math.max(16, Math.round((n * k) / 16) * 16);
+  return { width: near16(w), height: near16(h) };
 }
 
 // encodes the whole animation (all layers, respecting each layer's own
 // frame durations, looping shorter layers — same model as playback) into an
 // H.264 stream via WebCodecs, then muxes it into a .mp4 with Mp4Muxer.
 // Never touches layerManager's live playhead/DOM display.
-export async function exportAnimationMp4(layerManager, { onProgress } = {}) {
+// uhd: in 4K — the drawing enlarged. It adds no detail, but sites compress
+// a 4K video far less, so the lines stay clean after uploading
+export async function exportAnimationMp4(layerManager, { onProgress, uhd = false } = {}) {
   if (!isMp4ExportSupported()) {
     throw new Error('Кодирование видео (WebCodecs) не поддерживается в этом браузере');
   }
 
-  const width = alignTo16(layerManager.activeLayer.pixelWidth);
-  const height = alignTo16(layerManager.activeLayer.pixelHeight);
+  const { pixelWidth, pixelHeight } = layerManager.activeLayer;
+  const { width, height } = uhd ? uhdSize(pixelWidth, pixelHeight) : { width: alignTo16(pixelWidth), height: alignTo16(pixelHeight) };
+  const seconds = (layerManager.totalDuration - layerManager.firstTick) / TICKS;
+  const room = (navigator.storage?.getDirectory ? MAX_BYTES : MAX_BYTES_IN_MEMORY) * 8;
+  const bitrate = Math.round(Math.min(uhd ? BITRATE_UHD : BITRATE, room / Math.max(1, seconds)));
+
+  const configs = await codecConfigs(width, height, bitrate);
+  if (!configs.length) {
+    throw new Error(uhd ? 'Этот телефон не умеет кодировать 4K — выберите обычный MP4' : 'Аппаратное кодирование H.264 недоступно на этом устройстве');
+  }
+  // (a phone may say yes to a profile and then fail at it)
+  for (const [i, config] of configs.entries()) {
+    try {
+      return await encodeMp4(layerManager, config, { onProgress, uhd });
+    } catch (e) {
+      if (!e.encoder || i === configs.length - 1) throw e;
+    }
+  }
+  return null;
+}
+
+// marks an error as the encoder's: another profile may still work
+const encoderError = (msg, config) => Object.assign(new Error(`${msg} [codec=${config.codec}, ${config.width}x${config.height}]`), { encoder: true });
+
+async function encodeMp4(layerManager, config, { onProgress, uhd }) {
+  const { width, height } = config;
   // from the animation's start to its end
   const firstTick = layerManager.firstTick;
   const totalTicks = layerManager.totalDuration - firstTick;
-
-  const config = await pickCodecConfig(width, height);
-  if (!config) {
-    throw new Error('Аппаратное кодирование H.264 недоступно на этом устройстве');
-  }
 
   // stream straight to disk (OPFS) when available so long exports (thousands
   // of frames) never hold every encoded sample's bytes in memory at once —
@@ -256,14 +298,20 @@ export async function exportAnimationMp4(layerManager, { onProgress } = {}) {
   if (streamWriter) await streamWriter.start();
 
   let description = null;
+  let color = null;
+  let lastTimestamp = -1;
   let encodeError = null;
   const pendingChunks = [];
 
   const encoder = new VideoEncoder({
     output: (chunk, metadata) => {
+      // (frames out of order would need a table the file doesn't have)
+      if (chunk.timestamp <= lastTimestamp) encodeError ??= encoderError('Кадры пришли не по порядку', config);
+      lastTimestamp = chunk.timestamp;
       const data = new Uint8Array(chunk.byteLength);
       chunk.copyTo(data);
       pendingChunks.push({ data, key: chunk.type === 'key' });
+      color ??= metadata?.decoderConfig?.colorSpace ?? null;
       const desc = metadata?.decoderConfig?.description;
       if (desc && !description) {
         description = desc instanceof Uint8Array ? desc : new Uint8Array(desc);
@@ -271,13 +319,13 @@ export async function exportAnimationMp4(layerManager, { onProgress } = {}) {
     },
     // WebCodecs errors (e.g. "Encoding task failed.") carry no context by
     // themselves — attach what we were attempting so it's actually diagnosable.
-    error: e => { encodeError = new Error(`${e.message} [codec=${config.codec}, ${width}x${height}, кадров=${totalTicks}]`); },
+    error: e => { encodeError = encoderError(e.message, config); },
   });
   try {
     encoder.configure(config);
   } catch (e) {
     if (streamWriter) await streamWriter.abort();
-    throw new Error(`${e.message} [codec=${config.codec}, ${width}x${height}]`);
+    throw encoderError(e.message, config);
   }
 
   // chunks arrive from the encoder in order but asynchronously relative to
@@ -295,24 +343,42 @@ export async function exportAnimationMp4(layerManager, { onProgress } = {}) {
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext('2d');
+  // enlarged: the picture is put together at its own size first (enlarged
+  // tile by tile, hairlines would show between them)
+  let own = null;
+  if (uhd) {
+    own = document.createElement('canvas');
+    own.width = layerManager.activeLayer.pixelWidth;
+    own.height = layerManager.activeLayer.pixelHeight;
+    ctx.imageSmoothingQuality = 'high';
+  }
   const state = { shown: null, sources: new Map() };
+  // frames waiting for the encoder: a 4K one takes 30 MB
+  const maxQueue = uhd ? 2 : 4;
 
   try {
     for (let t = 0; t < totalTicks; t++) {
-      if (encodeError) throw encodeError;
+      const target = own ?? canvas;
+      const changed = await videoFrameAt(layerManager, firstTick + t, own ? own.getContext('2d') : ctx, target.width, target.height, state);
+      if (own && changed) ctx.drawImage(own, 0, 0, width, height);
 
-      await videoFrameAt(layerManager, firstTick + t, ctx, width, height, state);
-
-      if (encoder.encodeQueueSize > 4) {
-        await new Promise(resolve => encoder.addEventListener('dequeue', resolve, { once: true }));
+      for (let k = 0; k < REPEAT; k++) {
+        while (encoder.encodeQueueSize > maxQueue && !encodeError) {
+          // (a failed encoder never tells: looked at again after a while)
+          await new Promise(resolve => {
+            const timer = setTimeout(resolve, 250);
+            encoder.addEventListener('dequeue', () => { clearTimeout(timer); resolve(); }, { once: true });
+          });
+        }
+        if (encodeError) throw encodeError;
+        const n = t * REPEAT + k;
+        const frame = new VideoFrame(canvas, {
+          timestamp: Math.round(n * FRAME_DURATION_US),
+          duration: Math.round(FRAME_DURATION_US),
+        });
+        encoder.encode(frame, { keyFrame: n % KEYFRAME_INTERVAL === 0 });
+        frame.close();
       }
-
-      const frame = new VideoFrame(canvas, {
-        timestamp: Math.round(t * FRAME_DURATION_US),
-        duration: Math.round(FRAME_DURATION_US),
-      });
-      encoder.encode(frame, { keyFrame: t % KEYFRAME_INTERVAL === 0 });
-      frame.close();
 
       await drainPendingChunks();
 
@@ -321,7 +387,7 @@ export async function exportAnimationMp4(layerManager, { onProgress } = {}) {
       if (t % 4 === 3) await new Promise(r => setTimeout(r, 0));
     }
 
-    await encoder.flush();
+    await encoder.flush().catch(e => { throw encodeError ?? encoderError(e.message, config); });
     encoder.close();
     await drainPendingChunks();
     if (encodeError) throw encodeError;
@@ -331,7 +397,7 @@ export async function exportAnimationMp4(layerManager, { onProgress } = {}) {
     }
 
     if (streamWriter) {
-      await streamWriter.finish(description, totalTicks);
+      await streamWriter.finish(description, totalTicks * REPEAT, color);
       // left in OPFS deliberately (not deleted here) — the file handed back
       // may still be mid-share/download; the NEXT export's tryOpenOpfsStream()
       // cleans up this leftover before starting.
@@ -345,15 +411,19 @@ export async function exportAnimationMp4(layerManager, { onProgress } = {}) {
     const mp4Bytes = muxMp4({
       width, height,
       timescale: FPS,
-      durationTicks: totalTicks,
+      durationTicks: totalTicks * REPEAT,
       samples,
       description,
+      color,
     });
     return new Blob([mp4Bytes], { type: 'video/mp4' });
   } catch (e) {
     if (streamWriter) await streamWriter.abort();
     throw e;
   } finally {
+    if (encoder.state !== 'closed') encoder.close();
+    canvas.width = canvas.height = 0;
+    if (own) own.width = own.height = 0;
     for (const p of state.sources.values()) p.then(releaseSource).catch(() => {});
     state.sources.clear();
   }

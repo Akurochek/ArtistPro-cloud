@@ -5,6 +5,7 @@ export function openExportDialog() {
   const pngBtn = document.getElementById('exportPngBtn');
   const pngClearBtn = document.getElementById('exportPngClearBtn');
   const mp4Btn = document.getElementById('exportMp4Btn');
+  const uhdBtn = document.getElementById('exportMp4UhdBtn');
   const backupBtn = document.getElementById('exportBackupBtn');
   const apngBtn = document.getElementById('exportApngBtn');
   const zipBtn = document.getElementById('exportZipBtn');
@@ -19,6 +20,7 @@ export function openExportDialog() {
       pngBtn.removeEventListener('click', onPng);
       pngClearBtn.removeEventListener('click', onPngClear);
       mp4Btn.removeEventListener('click', onMp4);
+      uhdBtn.removeEventListener('click', onUhd);
       backupBtn.removeEventListener('click', onBackup);
       apngBtn.removeEventListener('click', onApng);
       zipBtn.removeEventListener('click', onZip);
@@ -28,6 +30,7 @@ export function openExportDialog() {
     function onPng() { finish('png'); }
     function onPngClear() { finish('png-transparent'); }
     function onMp4() { finish('mp4'); }
+    function onUhd() { finish('mp4-4k'); }
     function onBackup() { finish('backup'); }
     function onApng() { finish('apng'); }
     function onZip() { finish('zip'); }
@@ -35,6 +38,7 @@ export function openExportDialog() {
     pngBtn.addEventListener('click', onPng);
     pngClearBtn.addEventListener('click', onPngClear);
     mp4Btn.addEventListener('click', onMp4);
+    uhdBtn.addEventListener('click', onUhd);
     backupBtn.addEventListener('click', onBackup);
     apngBtn.addEventListener('click', onApng);
     zipBtn.addEventListener('click', onZip);
