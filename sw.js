@@ -2,7 +2,7 @@
 const CACHE_PREFIX = 'artist-cloud-';
 // bump with every change, here and in js/app.js (VERSION): a new version is
 // fetched whole, in the background
-const CACHE_NAME = `${CACHE_PREFIX}v120`;
+const CACHE_NAME = `${CACHE_PREFIX}v121`;
 
 const APP_SHELL = [
   './',

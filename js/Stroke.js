@@ -72,12 +72,56 @@ function continueCurve(a, b, c) {
   return { x: c.x + vx * cos - vy * sin, y: c.y + vx * sin + vy * cos, pressure: c.pressure };
 }
 
+// The direction of the line at b, between a and c: of the circle through the
+// three. (By their distances alone — Catmull–Rom — a fast curve, a sample
+// every 25° or so and unevenly apart, came out with corners at them.)
+function directionAt(a, b, c) {
+  const ux = b.x - a.x;
+  const uy = b.y - a.y;
+  const vx = c.x - b.x;
+  const vy = c.y - b.y;
+  const u = Math.hypot(ux, uy);
+  const v = Math.hypot(vx, vy);
+  if (u < 1e-6) return Math.atan2(vy, vx);
+  if (v < 1e-6) return Math.atan2(uy, ux);
+  // on that circle: turned from the first chord by half of its arc, which
+  // is the angle at c
+  const wx = c.x - a.x;
+  const wy = c.y - a.y;
+  const turn = Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy);
+  const atC = Math.abs(Math.atan2(vx * wy - vy * wx, vx * wx + vy * wy));
+  return Math.atan2(uy, ux) + Math.sign(turn) * Math.min(atC, Math.abs(turn));
+}
+
+// by how much the line turns at b
+function turnAt(a, b, c) {
+  const ux = b.x - a.x;
+  const uy = b.y - a.y;
+  const vx = c.x - b.x;
+  const vy = c.y - b.y;
+  return Math.abs(Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy));
+}
+
+const wrap = t => Math.atan2(Math.sin(t), Math.cos(t));
+
+// how long a Bézier's arm is, in thirds of the chord, for the angles between
+// the chord and the line's direction at this end and at the other (J. Hobby;
+// arcs come out round)
+function arm(t, f) {
+  const st = Math.sin(t);
+  const sf = Math.sin(f);
+  const ct = Math.cos(t);
+  const cf = Math.cos(f);
+  const n = 2 + Math.SQRT2 * (st - sf / 16) * (sf - st / 16) * (ct - cf);
+  const d = 1 + ((Math.sqrt(5) - 1) / 2) * ct + ((3 - Math.sqrt(5)) / 2) * cf;
+  // (at a sharp corner: no loops)
+  return Math.max(0, Math.min(1.6, n / Math.max(0.6, d)));
+}
+
 // Cubic Bézier control points for the centripetal Catmull–Rom segment
-// p1→p2 (neighbours p0, p3). The curve passes through every sample with no
-// kinks, and the centripetal parametrization keeps it from overshooting or
-// looping where samples are unevenly spaced — e.g. the first sample of a
-// fast stroke lands far from the touch-down point.
-function segmentControls(p0, p1, p2, p3) {
+// p1→p2 (neighbours p0, p3): for sharp turns — it keeps them tight, with no
+// overshooting or loops.
+function cornerControls(p0, p1, p2, p3) {
   const d1 = Math.sqrt(Math.hypot(p1.x - p0.x, p1.y - p0.y));
   const d2 = Math.sqrt(Math.hypot(p2.x - p1.x, p2.y - p1.y));
   const d3 = Math.sqrt(Math.hypot(p3.x - p2.x, p3.y - p2.y));
@@ -92,7 +136,35 @@ function segmentControls(p0, p1, p2, p3) {
   return [c1, c2];
 }
 
-// Draws a stroke incrementally as it comes in, as a Catmull–Rom spline
+// Cubic Bézier control points for the piece p1→p2 (neighbours p0, p3). The
+// curve goes through every sample, in one direction from both sides there:
+// round where the line bends, tight where it turns sharply.
+const ROUND = (55 * Math.PI) / 180; // turning up to this at a sample: a curve
+const SHARP = (95 * Math.PI) / 180; // from this: a corner
+function segmentControls(p0, p1, p2, p3) {
+  const dx = p2.x - p1.x;
+  const dy = p2.y - p1.y;
+  const len = Math.hypot(dx, dy);
+  if (len < 1e-6) return [p1, p2];
+  const chord = Math.atan2(dy, dx);
+  const tight = cornerControls(p0, p1, p2, p3);
+  const turn = Math.max(turnAt(p0, p1, p2), turnAt(p1, p2, p3));
+  const c = Math.max(0, Math.min(1, (turn - ROUND) / (SHARP - ROUND)));
+  if (c === 1) return tight;
+  const a = directionAt(p0, p1, p2);
+  const b = directionAt(p1, p2, p3);
+  const t = wrap(a - chord);
+  const f = wrap(chord - b);
+  const l1 = (len * arm(t, f)) / 3;
+  const l2 = (len * arm(f, t)) / 3;
+  const mix = (r, q) => ({ x: r.x + (q.x - r.x) * c, y: r.y + (q.y - r.y) * c });
+  return [
+    mix({ x: p1.x + Math.cos(a) * l1, y: p1.y + Math.sin(a) * l1 }, tight[0]),
+    mix({ x: p2.x - Math.cos(b) * l2, y: p2.y - Math.sin(b) * l2 }, tight[1]),
+  ];
+}
+
+// Draws a stroke incrementally as it comes in, as a smooth curve
 // through the samples. A segment needs the sample after it to know its
 // shape, and a sample moves a little while more come after it (smoothed):
 // with `whole` the last bit, up to the finger, is drawn anew with every
