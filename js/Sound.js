@@ -8,11 +8,11 @@
 //     file's own length), volume (1: as is), fadeIn, fadeOut, lane }
 
 import { aacOfMov } from './MovSound.js';
+import { openSound, RATE, PIECE } from './SoundFile.js';
 
-export const RATE = 48000;
 const TICKS = 12; // frames a second
 export const PEAKS_PER_SEC = 120;
-export const MAX_SECONDS = 600; // decoded it's 23 MB a minute
+export const MAX_BYTES = 200e6; // a sound file: hours of MP3, or 15 minutes of WAV
 
 let nextId = 1;
 export const newClip = props => ({ id: `s${Date.now().toString(36)}${nextId++}`, offset: 0, volume: 1, fadeIn: 0, fadeOut: 0, lane: 0, ...props });
@@ -22,64 +22,70 @@ export const clipEnd = c => c.at + c.length;
 export const soundTicks = clips => clips.reduce((m, c) => Math.max(m, Math.ceil(clipEnd(c) * TICKS - 1e-6)), 0);
 export const audible = clips => clips.filter(c => c.volume > 0);
 
-// ---- decoding ----
+// ---- opening ----
 
-const decoded = new WeakMap(); // Blob -> { promise, buffer, peaks }
+const known = new WeakMap(); // Blob -> { promise, file, peaks }
 
-export function loadSound(blob) {
-  let e = decoded.get(blob);
+// the sound and its waveform: { file (SoundFile), peaks: Uint8Array }.
+// peaks: the waveform kept with the clip (a Blob) — or it's worked out by
+// going through the whole sound; onProgress: 0…1
+export function loadSound(blob, { peaks = null, onProgress = null } = {}) {
+  let e = known.get(blob);
   if (!e) {
-    e = { promise: null, buffer: null, peaks: null };
+    e = { promise: null, file: null, peaks: null };
     e.promise = (async () => {
-      e.buffer = await decode(blob);
-      e.peaks = peaksOf(e.buffer);
+      const file = await openSound(blob);
+      e.file = file;
+      const kept = peaks ? new Uint8Array(await peaks.arrayBuffer()) : null;
+      e.peaks = kept?.length ? kept : await peaksOf(file, onProgress);
       return e;
     })();
-    e.promise.catch(() => decoded.delete(blob)); // (may be tried again)
-    decoded.set(blob, e);
+    e.promise.catch(() => known.delete(blob)); // (may be tried again)
+    known.set(blob, e);
   }
   return e.promise;
 }
 
-// (an offline context: resampled to our rate, no sound device needed)
-const decodeData = data => new OfflineAudioContext(2, 1, RATE).decodeAudioData(data);
-
-async function decode(blob) {
-  try {
-    return await decodeData(await blob.arrayBuffer());
-  } catch (e) {
-    // (read again: decoding took the bytes away)
-    const aac = aacOfMov(await blob.arrayBuffer());
-    if (!aac) throw e;
-    return decodeData(aac);
-  }
-}
-
 export const soundData = blob => {
-  const e = decoded.get(blob);
+  const e = known.get(blob);
   return e?.peaks ? e : null;
 };
 
-// a sound just decoded elsewhere, kept as another file
-export function rememberSound(blob, from) {
-  decoded.set(blob, { promise: Promise.resolve(from), buffer: from.buffer, peaks: from.peaks });
+// a file picked by the user -> { blob, skip } to keep: out of a video only
+// its sound; an M4A as plain AAC, which can be decoded a part at a time
+export async function soundOfFile(file) {
+  const aac = await aacOfMov(file).catch(() => null);
+  if (aac) return aac;
+  if (file.size > MAX_BYTES) throw new Error('файл слишком большой, переведите его в MP3 или M4A');
+  // (its bytes at once: a phone lets go of the picked file)
+  const blob = new Blob([await file.arrayBuffer()], { type: file.type });
+  const f = await openSound(blob);
+  if (file.type.startsWith('video/') && f.whole) return { blob: wavOf(f.whole), skip: 0 };
+  return { blob, skip: f.skip };
 }
 
-// the loudest moment of each 1/120 s, 0…1
-function peaksOf(buffer) {
-  const step = buffer.sampleRate / PEAKS_PER_SEC;
-  const out = new Float32Array(Math.ceil(buffer.length / step));
-  for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
-    const d = buffer.getChannelData(ch);
-    for (let i = 0; i < out.length; i++) {
-      const to = Math.min(d.length, Math.round((i + 1) * step));
-      let m = out[i];
-      for (let k = Math.round(i * step); k < to; k += 2) {
-        const v = d[k] < 0 ? -d[k] : d[k];
-        if (v > m) m = v;
+// the loudest moment of each 1/120 s, 0…255
+async function peaksOf(file, onProgress) {
+  const out = new Uint8Array(Math.ceil(file.total * PEAKS_PER_SEC));
+  const per = PIECE * PEAKS_PER_SEC;
+  for (let n = 0; n * PIECE < file.total; n++) {
+    const { buffer, lead } = await file.piece(n);
+    const step = buffer.sampleRate / PEAKS_PER_SEC;
+    const from = lead * buffer.sampleRate;
+    for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+      const d = buffer.getChannelData(ch);
+      for (let i = 0; i < per && n * per + i < out.length; i++) {
+        const to = Math.min(d.length, Math.round(from + (i + 1) * step));
+        let m = 0;
+        for (let k = Math.max(0, Math.round(from + i * step)); k < to; k += 2) {
+          const v = d[k] < 0 ? -d[k] : d[k];
+          if (v > m) m = v;
+        }
+        const v = Math.min(255, Math.round(m * 255));
+        if (v > out[n * per + i]) out[n * per + i] = v;
       }
-      out[i] = m;
     }
+    onProgress?.(Math.min(1, ((n + 1) * PIECE) / file.total));
   }
   return out;
 }
@@ -113,18 +119,38 @@ export function fadeAt(c, t) {
   return Math.max(0, Math.min(1, g));
 }
 
+// the pieces of a clip's file sounding between two moments of the timeline
+function piecesIn(clip, from, to) {
+  const a = Math.max(from, clip.at);
+  const b = Math.min(to, clipEnd(clip));
+  const out = [];
+  if (b - a < 1e-4) return out;
+  const start = clip.at - clip.offset; // where the file's own beginning is
+  for (let n = Math.floor((a - start) / PIECE + 1e-9); start + n * PIECE < b - 1e-6; n++) {
+    out.push({ n, from: Math.max(a, start + n * PIECE), to: Math.min(b, start + (n + 1) * PIECE) });
+  }
+  return out;
+}
+
+// all of them decoded (a promise), for these clips
+const fetchPieces = (clips, from, to) => Promise.all(clips.flatMap(c => {
+  const list = piecesIn(c, from, to);
+  return list.length ? [openSound(c.blob).then(f => Promise.all(list.map(p => f.piece(p.n))))] : [];
+}));
+
 // the part of the clip inside from…to (timeline seconds), `from` sounding
-// at `when` (the context's clock). Returns { node, gain } or null: nothing there
-function lay(ctx, out, clip, buffer, from, to, when) {
-  const s = Math.max(from, clip.at);
-  const e = Math.min(to, clipEnd(clip));
-  if (e - s < 1e-4) return null;
+// at `when` (the context's clock); its pieces are there already. Returns
+// { nodes, gain } or null: nothing there
+function lay(ctx, out, clip, file, from, to, when) {
+  const list = piecesIn(clip, from, to);
+  if (!list.length) return null;
   const at = t => when + (t - from);
-  const node = ctx.createBufferSource();
-  node.buffer = buffer;
   const gain = ctx.createGain();
   gain.gain.value = clip.volume;
-  let last = node;
+  gain.connect(out);
+  let into = gain;
+  const s = list[0].from;
+  const e = list[list.length - 1].to;
   if (clip.fadeIn > 0 || clip.fadeOut > 0) {
     const fade = ctx.createGain();
     fade.gain.setValueAtTime(fadeAt(clip, s), at(s));
@@ -136,21 +162,35 @@ function lay(ctx, out, clip, buffer, from, to, when) {
       turns.splice(0, 2, x);
     }
     for (const t of [...turns, e]) if (t > s && t <= e) fade.gain.linearRampToValueAtTime(fadeAt(clip, t), at(t));
-    node.connect(fade);
-    last = fade;
+    fade.connect(gain);
+    into = fade;
   }
-  last.connect(gain);
-  gain.connect(out);
-  node.start(at(s), clip.offset + (s - clip.at), e - s);
-  return { node, gain };
+  const nodes = [];
+  for (const p of list) {
+    const d = file.ready(p.n);
+    if (!d) continue;
+    const node = ctx.createBufferSource();
+    node.buffer = d.buffer;
+    node.connect(into);
+    const x = d.lead + clip.offset + p.from - clip.at - p.n * PIECE;
+    const gap = Math.max(0, -x);
+    if (gap >= p.to - p.from) continue;
+    node.start(at(p.from) + gap, x + gap, p.to - p.from - gap);
+    nodes.push(node);
+  }
+  return { nodes, gain };
 }
 
 // ---- playing ----
 
+const STEP = 5; // seconds laid down at a time
+const AHEAD = 6; // and so far ahead
+
 export class SoundPlayer {
   constructor() {
     this.ctx = null;
-    this.live = new Set(); // { node, gain, id }
+    this.live = new Set(); // { nodes, gain, id }
+    this.files = new Map(); // Blob -> its SoundFile, for the clips playing
     this.on = false;
     this._rest = 0;
   }
@@ -174,33 +214,79 @@ export class SoundPlayer {
     return this.ctx?.state === 'running';
   }
 
+  // the sounds round that tick decoded? (asks for them, if not)
+  ready(clips, tick) {
+    const key = `${tick} ${clips.map(c => c.id).join()}`;
+    if (this._asked?.key !== key) {
+      const asked = { key, done: false };
+      this._asked = asked;
+      Promise.all([this._open(clips), fetchPieces(clips, tick / TICKS, tick / TICKS + STEP)])
+        .catch(() => {}) // (one that can't be read: silent)
+        .then(() => { asked.done = true; });
+    }
+    return this._asked.done;
+  }
+
+  _open(clips) {
+    return Promise.all(clips.map(c => openSound(c.blob).then(f => this.files.set(c.blob, f)).catch(() => {})));
+  }
+
   // clips from tick `from` to `end`, then from `first` round and round
   start(clips, from, first, end) {
     this.stop();
     this.wake();
+    this._asked = null;
     this.on = true;
-    Object.assign(this, { clips, from, first, end, t0: this.ctx.currentTime + 0.06, shown: from });
-    this._lay(from, this.t0);
-    this.nextLoop = this.t0 + (end - from) / TICKS;
+    const { sampleRate: r, currentTime } = this.ctx;
+    // (on a whole sample, as all the joints are then: no clicks at them)
+    Object.assign(this, { clips, from, first, end, t0: Math.ceil((currentTime + 0.06) * r) / r });
+    this.next = { tick: from, when: this.t0 }; // laid down up to here
+    this._lay(from, Math.min(end, from + STEP * TICKS), this.t0);
+    this._forward();
     this.keepAhead();
   }
 
-  _lay(from, when) {
+  _forward() {
+    const n = this.next;
+    const to = Math.min(this.end, n.tick + STEP * TICKS);
+    this.next = { tick: to >= this.end ? this.first : to, when: n.when + (to - n.tick) / TICKS };
+  }
+
+  _lay(from, to, when) {
+    let a = from / TICKS;
+    // (decoded too late: what's left of it, in its right place)
+    const behind = this.ctx.currentTime + 0.01 - when;
+    if (behind > 0) {
+      a += behind;
+      when += behind;
+    }
     for (const c of this.clips) {
-      const data = soundData(c.blob);
-      const l = data && lay(this.ctx, this.ctx.destination, c, data.buffer, from / TICKS, this.end / TICKS, when);
+      const file = this.files.get(c.blob);
+      const l = file && lay(this.ctx, this.ctx.destination, c, file, a, to / TICKS, when);
       if (!l) continue;
       l.id = c.id;
       this.live.add(l);
-      l.node.onended = () => { this.live.delete(l); l.gain.disconnect(); };
+      const last = l.nodes[l.nodes.length - 1];
+      if (last) last.onended = () => { this.live.delete(l); l.gain.disconnect(); };
     }
   }
 
-  // the next time round laid down before this one ends: no gap between them
-  keepAhead() {
-    while (this.nextLoop - this.ctx.currentTime < 0.6) {
-      this._lay(this.first, this.nextLoop);
-      this.nextLoop += (this.end - this.first) / TICKS;
+  // the next few seconds decoded and laid down before they're due — the
+  // animation's start too when it's about to go round: no gap there
+  async keepAhead() {
+    if (this._busy) return;
+    this._busy = true;
+    try {
+      while (this.on && this.next.when - this.ctx.currentTime < AHEAD) {
+        const n = this.next;
+        const to = Math.min(this.end, n.tick + STEP * TICKS);
+        await fetchPieces(this.clips, n.tick / TICKS, to / TICKS).catch(() => {});
+        if (!this.on || this.next !== n) continue; // (stopped, or started anew)
+        this._lay(n.tick, to, n.when);
+        this._forward();
+      }
+    } finally {
+      this._busy = false;
     }
   }
 
@@ -215,16 +301,19 @@ export class SoundPlayer {
 
   setVolume(id, v) {
     for (const l of this.live) if (l.id === id) l.gain.gain.value = v;
+    if (this.on) this.clips = this.clips.map(c => (c.id === id ? { ...c, volume: v } : c));
   }
 
   stop() {
     this.on = false;
     for (const l of this.live) {
-      l.node.onended = null;
-      try {
-        l.node.stop();
-      } catch {
-        // over already
+      for (const node of l.nodes) {
+        node.onended = null;
+        try {
+          node.stop();
+        } catch {
+          // over already
+        }
       }
       l.gain.disconnect();
     }
@@ -239,26 +328,33 @@ export class SoundPlayer {
   }
 
   // one frame's worth of sound: the playhead moved by hand over it
-  blip(clips, tick) {
+  async blip(clips, tick) {
     if (this.on || !this.ctx) return; // (never played yet: the phone wouldn't let it)
+    this._blip = tick;
+    const to = tick + 1.2;
+    await Promise.all([this._open(clips), fetchPieces(clips, tick / TICKS, to / TICKS)]).catch(() => {});
+    if (this.on || this._blip !== tick) return; // (somewhere else by now)
     this.stop();
     this.wake();
     if (!this.running) return;
-    Object.assign(this, { clips, end: tick + 1.2 });
-    this._lay(tick, this.ctx.currentTime + 0.01);
+    this.clips = clips;
+    this._lay(tick, to, this.ctx.currentTime + 0.01);
     this._restSoon();
   }
 }
 
 // ---- for the video ----
 
-const PIECE = 20; // seconds mixed at a time: a long one whole wouldn't fit in memory
+const MIX = 20; // seconds mixed at a time: a long one whole wouldn't fit in memory
 
 async function mixPiece(clips, from, to) {
   const ctx = new OfflineAudioContext(2, Math.round((to - from) * RATE), RATE);
-  for (const c of clips) {
-    if (c.at >= to || clipEnd(c) <= from) continue;
-    lay(ctx, ctx.destination, c, (await loadSound(c.blob)).buffer, from, to, 0);
+  const here = clips.filter(c => c.at < to && clipEnd(c) > from);
+  for (const c of here) {
+    const file = await openSound(c.blob);
+    // (held by their nodes from here on)
+    await Promise.all(piecesIn(c, from, to).map(p => file.piece(p.n)));
+    lay(ctx, ctx.destination, c, file, from, to, 0);
   }
   return ctx.startRendering();
 }
@@ -270,8 +366,9 @@ const ENCODINGS = [
 ];
 
 // The clips between two ticks, mixed and encoded, for Mp4Muxer:
-// { kind, rate, channels, frame (samples in each), samples, description,
-//   priming (samples at the start that aren't sound yet) }.
+// { kind, rate, channels, frame (samples in each), sizes (bytes of each
+//   encoded one), data (a Blob: all of them), description, priming (samples
+//   at the start that aren't sound yet) }.
 // Null: this browser can't encode sound
 export async function encodeSounds(clips, firstTick, endTick, onProgress = null) {
   if (typeof AudioEncoder === 'undefined') return null;
@@ -284,7 +381,16 @@ export async function encodeSounds(clips, firstTick, endTick, onProgress = null)
     }
   }
   if (!enc) return null;
-  const samples = [];
+  const sizes = [];
+  // (put away a megabyte at a time: an hour's are 80 MB)
+  const parts = [];
+  let part = [];
+  let partSize = 0;
+  const putAway = () => {
+    if (partSize) parts.push(new Blob(part));
+    part = [];
+    partSize = 0;
+  };
   let description = null;
   let firstAt = null;
   let error = null;
@@ -293,7 +399,9 @@ export async function encodeSounds(clips, firstTick, endTick, onProgress = null)
       firstAt ??= chunk.timestamp;
       const b = new Uint8Array(chunk.byteLength);
       chunk.copyTo(b);
-      samples.push(b);
+      sizes.push(b.length);
+      part.push(b);
+      if ((partSize += b.length) > 1e6) putAway();
       const d = meta?.decoderConfig?.description;
       if (d && !description) description = ArrayBuffer.isView(d) ? new Uint8Array(d.buffer, d.byteOffset, d.byteLength).slice() : new Uint8Array(d).slice();
     },
@@ -304,8 +412,8 @@ export async function encodeSounds(clips, firstTick, endTick, onProgress = null)
     const from = firstTick / TICKS;
     const to = endTick / TICKS;
     let fed = 0;
-    for (let t = from; t < to - 1e-9; t += PIECE) {
-      const mix = await mixPiece(clips, t, Math.min(to, t + PIECE));
+    for (let t = from; t < to - 1e-9; t += MIX) {
+      const mix = await mixPiece(clips, t, Math.min(to, t + MIX));
       const [L, R] = [mix.getChannelData(0), mix.getChannelData(1)];
       for (let i = 0; i < mix.length; i += 9600) {
         const n = Math.min(9600, mix.length - i);
@@ -321,7 +429,7 @@ export async function encodeSounds(clips, firstTick, endTick, onProgress = null)
       }
       while (encoder.encodeQueueSize > 50 && !error) await new Promise(r => setTimeout(r, 5));
       if (error) throw error;
-      onProgress?.(Math.min(1, (t + PIECE - from) / (to - from)));
+      onProgress?.(Math.min(1, (t + MIX - from) / (to - from)));
     }
     await encoder.flush();
     if (error) throw error;
@@ -329,10 +437,11 @@ export async function encodeSounds(clips, firstTick, endTick, onProgress = null)
     // Told by a time before 0, else by how much more came out than went in
     let priming = 0;
     if (enc.kind === 'aac') {
-      const extra = samples.length * enc.frame - fed;
+      const extra = sizes.length * enc.frame - fed;
       priming = firstAt < 0 ? Math.round((-firstAt * RATE) / 1e6) : extra >= 2112 ? 2112 : extra >= 1024 ? 1024 : 0;
     }
-    return { kind: enc.kind, rate: RATE, channels: 2, frame: enc.frame, samples, description, priming, fed };
+    putAway();
+    return { kind: enc.kind, rate: RATE, channels: 2, frame: enc.frame, sizes, data: new Blob(parts), description, priming, fed };
   } finally {
     if (encoder.state !== 'closed') encoder.close();
   }

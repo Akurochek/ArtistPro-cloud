@@ -25,7 +25,7 @@ import { openBackgroundDialog } from './BackgroundDialog.js';
 import { placeVideo, coversDocument, drawPlaced, placedBounds } from './VideoPlacement.js';
 import { EASINGS, EASING_FNS } from './Easing.js';
 import { LiquifyTouch, dabSpacing } from './Liquify.js';
-import { SoundPlayer, loadSound, soundData, rememberSound, wavOf, newClip, audible, clipEnd, MAX_SECONDS } from './Sound.js';
+import { SoundPlayer, loadSound, soundOfFile, newClip, audible, clipEnd } from './Sound.js';
 import { SoundTrack } from './SoundTrack.js';
 
 // fill borders ("границы"): thin lines the bucket stops at, never exported
@@ -594,21 +594,21 @@ export async function startEditor(choice) {
     const at = layerManager.playhead / 12;
     showSaveToast('Открываю звук…', 'ok', 60000);
     try {
-      let blob = new Blob([await file.arrayBuffer()], { type: file.type });
-      const data = await loadSound(blob).catch(e => {
+      const t0 = performance.now();
+      const read = async () => {
+        const kept = await soundOfFile(file);
+        const data = await loadSound(kept.blob, { onProgress: k => { if (performance.now() - t0 > 1500) showSaveToast(`Готовлю звук… ${Math.round(k * 100)}%`, 'ok', 60000); } });
+        return { ...kept, total: data.file.total, peaks: new Blob([data.peaks]) };
+      };
+      const { blob, skip, total, peaks } = await read().catch(e => {
         dlog('sound-error', { type: file.type, msg: String(e?.message || e) });
+        // (ours are in Russian: said as they are)
+        if (/[а-я]/i.test(e?.message ?? '')) throw e;
         throw new Error(file.type.startsWith('video/') ? 'в этом видео нет звука (или он в незнакомом формате)' : 'формат не поддерживается');
       });
-      const total = data.buffer.duration;
-      if (total > MAX_SECONDS) throw new Error(`он слишком длинный, можно до ${MAX_SECONDS / 60} минут`);
-      if (total < 0.02) throw new Error('он пустой');
-      // out of a video only the sound is kept
-      if (file.type.startsWith('video/')) {
-        blob = wavOf(data.buffer);
-        rememberSound(blob, data);
-      }
-      const clip = newClip({ name: file.name.replace(/\.[^.]+$/, '') || 'Звук', blob, at, total, length: total });
-      dlog('sound-import', { type: file.type, s: +total.toFixed(1), mb: +(blob.size / 1e6).toFixed(1) });
+      if (total - skip < 0.02) throw new Error('он пустой');
+      const clip = newClip({ name: file.name.replace(/\.[^.]+$/, '') || 'Звук', blob, peaks, at, offset: skip, total, length: total - skip });
+      perf('sound-import', t0, { type: file.type, s: +total.toFixed(1), mb: +(blob.size / 1e6).toFixed(1) });
       changeSounds([...layerManager.sounds, clip]);
       soundTrack.pick(clip.id);
       showSaveToast('Звук добавлен под кадры', 'ok', 2200);
@@ -3451,7 +3451,7 @@ export async function startEditor(choice) {
     let warmUntil = performance.now() + Math.min(3000, 1500 + Math.max(0, shown - 10) * 30);
     // (opened just now, the sounds may still be decoding: up to 15 s for them)
     const soundUntil = performance.now() + 15000;
-    const soundsReady = () => performance.now() > soundUntil || sounds.every(c => soundData(c.blob));
+    const soundsReady = () => performance.now() > soundUntil || soundPlayer.ready(sounds, layerManager.playhead);
     playTimer = startTicker(() => {
       if (warmUntil) {
         if ((performance.now() < warmUntil && !shownNow()) || !soundsReady()) return;
@@ -4655,9 +4655,10 @@ export async function startEditor(choice) {
       const te = performance.now();
       const { blob, silent, sound } = await exportAnimationMp4(layerManager, {
         uhd: choice === 'mp4-4k',
+        onSound: k => showExportProgress(`Звук… ${Math.round(k * 100)}%`),
         onProgress: (current, total) => updateExportProgress(current, total),
       });
-      perf('export-' + choice, te, { ticks: layerManager.totalDuration, mb: +(blob.size / 1048576).toFixed(1), silent, sound: sound && { kind: sound.kind, n: sound.samples.length, fed: sound.fed, priming: sound.priming } });
+      perf('export-' + choice, te, { ticks: layerManager.totalDuration, mb: +(blob.size / 1048576).toFixed(1), silent, sound: sound && { kind: sound.kind, n: sound.sizes.length, fed: sound.fed, priming: sound.priming } });
       if (silent) alert('Этот браузер не умеет записывать звук в видео — файл будет без звука. На айфоне нужна iOS 26 или новее.');
       await deliver(blob, `artist-animation${choice === 'mp4-4k' ? '-4k' : ''}-${Date.now()}.mp4`);
     } catch (e) {

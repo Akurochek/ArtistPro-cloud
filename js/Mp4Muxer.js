@@ -288,12 +288,13 @@ export class StreamingMp4Writer {
     this.width = width;
     this.height = height;
     this.timescale = timescale;
-    this.sound = sound?.samples.length ? sound : null;
+    this.sound = sound?.sizes.length ? sound : null;
     this.sizes = [];
     this.keys = [];
     this.chunks = [];
     this.soundChunks = [];
     this.soundDone = 0; // its samples written
+    this.soundAt = 0; // and their bytes
     this.offset = 0;
     this.mdatHeaderOffset = null;
     this.mdatPayloadOffset = null;
@@ -320,14 +321,17 @@ export class StreamingMp4Writer {
 
   // the sound up to that second
   async _addSound(seconds) {
-    const { samples, rate, frame, priming } = this.sound;
-    const to = Math.min(samples.length, Math.ceil((seconds * rate + priming) / frame));
+    const { sizes, data, rate, frame, priming } = this.sound;
+    const to = Math.min(sizes.length, Math.ceil((seconds * rate + priming) / frame));
     if (to <= this.soundDone) return;
-    const part = samples.slice(this.soundDone, to);
-    this.soundChunks.push({ offset: this.offset, count: part.length });
+    let end = this.soundAt;
+    for (let i = this.soundDone; i < to; i++) end += sizes[i];
+    this.soundChunks.push({ offset: this.offset, count: to - this.soundDone });
     this.soundDone = to;
     this._soundLast = true;
-    await this._append(concatBytes(part));
+    const part = data.slice(this.soundAt, end);
+    this.soundAt = end;
+    await this._append(new Uint8Array(await part.arrayBuffer()));
   }
 
   async finish(description, durationTicks, color = null) {
@@ -357,14 +361,14 @@ export class StreamingMp4Writer {
 
   // durationTicks: as long as the picture
   _soundTrack(durationTicks) {
-    const { samples, rate, frame, priming } = this.sound;
+    const { sizes, rate, frame, priming } = this.sound;
     const stbl = box('stbl',
-      stsdBox(soundEntryBox(this.sound)), sttsBox(samples.length, frame),
-      stscBox(this.soundChunks), stszBox(samples.map(s => s.length)), stcoBox(this.soundChunks));
+      stsdBox(soundEntryBox(this.sound)), sttsBox(sizes.length, frame),
+      stscBox(this.soundChunks), stszBox(sizes), stcoBox(this.soundChunks));
     return box('trak',
       tkhdBox(2, durationTicks, 0, 0, 1),
       editBox(durationTicks, priming),
-      box('mdia', mdhdBox(rate, samples.length * frame), hdlrBox('soun', 'SoundHandler'), minfBox(smhdBox(), dinfBox(), stbl)));
+      box('mdia', mdhdBox(rate, sizes.length * frame), hdlrBox('soun', 'SoundHandler'), minfBox(smhdBox(), dinfBox(), stbl)));
   }
 
   async abort() {

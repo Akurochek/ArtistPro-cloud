@@ -102,7 +102,7 @@ export class SoundTrack {
     this._wire(el);
     if (!soundData(clip.blob)) {
       el.classList.add('loading');
-      loadSound(clip.blob).then(() => {
+      loadSound(clip.blob, { peaks: clip.peaks }).then(() => {
         el.classList.remove('loading');
         this._wavesSoon();
       }, () => {
@@ -170,7 +170,7 @@ export class SoundTrack {
       const p1 = Math.max(p0 + 1, Math.ceil((c.offset + t0 + 1 / pr / k) * PEAKS_PER_SEC));
       let m = 0;
       for (let p = p0; p < p1 && p < peaks.length; p++) if (peaks[p] > m) m = peaks[p];
-      const h = Math.max(0.5 * pr, Math.min(1, m * c.volume * fadeAt(c, c.at + t0)) * (mid - 1));
+      const h = Math.max(0.5 * pr, Math.min(1, (m / 255) * c.volume * fadeAt(c, c.at + t0)) * (mid - 1));
       g.rect(i, mid - h, 1, h * 2);
     }
     g.fill();

@@ -2,7 +2,7 @@
 const CACHE_PREFIX = 'artist-cloud-';
 // bump with every change, here and in js/app.js (VERSION): a new version is
 // fetched whole, in the background
-const CACHE_NAME = `${CACHE_PREFIX}v128`;
+const CACHE_NAME = `${CACHE_PREFIX}v129`;
 
 const APP_SHELL = [
   './',
@@ -38,6 +38,7 @@ const APP_SHELL = [
   './js/SoftStroke.js',
   './js/MovSound.js',
   './js/Sound.js',
+  './js/SoundFile.js',
   './js/SoundTrack.js',
   './js/Stroke.js',
   './js/TapFix.js',

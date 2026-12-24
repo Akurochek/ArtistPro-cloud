@@ -262,7 +262,7 @@ function uhdSize(w, h) {
 // a 4K video far less, so the lines stay clean after uploading.
 // Returns { blob, silent }: silent — there are sounds, but this browser can't
 // put them into a video
-export async function exportAnimationMp4(layerManager, { onProgress, uhd = false } = {}) {
+export async function exportAnimationMp4(layerManager, { onProgress, onSound = null, uhd = false } = {}) {
   if (!isMp4ExportSupported()) {
     throw new Error('Кодирование видео (WebCodecs) не поддерживается в этом браузере');
   }
@@ -273,7 +273,7 @@ export async function exportAnimationMp4(layerManager, { onProgress, uhd = false
   // the sounds first: they take little, and are laid in between the frames
   const { firstTick, totalDuration } = layerManager;
   const clips = audible(layerManager.sounds).filter(c => c.at < totalDuration / TICKS && clipEnd(c) > firstTick / TICKS);
-  const sound = clips.length ? await encodeSounds(clips, firstTick, totalDuration) : null;
+  const sound = clips.length ? await encodeSounds(clips, firstTick, totalDuration, onSound) : null;
   const silent = clips.length > 0 && !sound;
   const room = (navigator.storage?.getDirectory ? MAX_BYTES : MAX_BYTES_IN_MEMORY) * 8;
   const bitrate = Math.round(Math.min(uhd ? BITRATE_UHD : BITRATE, room / Math.max(1, seconds)));
