@@ -356,7 +356,13 @@
       });
       window.addEventListener('load', () => {
         // (asked every start: is there a newer version)
-        navigator.serviceWorker.register('sw.js').then(reg => reg.update()).catch(() => {});
+        navigator.serviceWorker.register('sw.js').then(reg => {
+          const check = () => reg.update().catch(() => {});
+          check();
+          // brought back from the background the app doesn't start anew:
+          // ask then too, or it stays on the old version for days
+          document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
+        }).catch(() => {});
       });
     }
   </script>
