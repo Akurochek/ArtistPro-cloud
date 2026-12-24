@@ -54,17 +54,30 @@ html, body {
 }
 
 .home-version {
-  margin-left: 6px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
   font-size: 13px;
   font-weight: 400;
   color: #999;
 }
 
-.home-version a {
-  display: inline-block;
-  padding: 10px 0;
-  color: #7fa6ff;
-  text-decoration: none;
+/* looks for a newer version; blue once there is one */
+.update-btn {
+  padding: 7px 12px;
+  border: none;
+  border-radius: 14px;
+  background: #2b2b2f;
+  color: #bbb;
+  font-weight: 500;
+  font-family: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.update-btn.newer {
+  background: #4a7dff;
+  color: #fff;
 }
 
 /* under the projects */

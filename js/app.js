@@ -25,7 +25,7 @@ function logLoad() {
 
 // the version of these very files (the same as in sw.js). Not asked of the
 // service worker: Safari can keep a stuck old one over new files
-const VERSION = 'v130';
+const VERSION = 'v131';
 
 // what the service worker says it is (for the log), '?' without one
 function workerVersion() {
@@ -43,27 +43,52 @@ worker.then(w => dlog('version', { version: VERSION, worker: w }));
 
 // A newer one on the server: normally it arrives by itself in a few seconds
 // (index.html). When the browser's update is stuck it never does — so
-// there's a button for it by the version on the home screen
+// there's a button for it by the version on the home screen: looks for one
+// at a tap, and says so itself once it knows of one
 const versionEl = document.getElementById('homeVersion');
 versionEl.textContent = VERSION;
+const updateBtn = document.getElementById('updateBtn');
+// the newest one's number on the server (0: none newer); throws offline
+async function newerVersion() {
+  // (a stuck service worker from before v116 keeps the answer: out with
+  // it. Only then: done while a new version takes over, it blocked that)
+  const w = Number((await worker).slice(1));
+  if (w < 116) await (await caches.open(`artist-cloud-v${w}`)).delete(new URL('sw.js', location.href).href, { ignoreSearch: true });
+  // (the address new each time: GitHub's own cache may lag for minutes)
+  const res = await fetch(`sw.js?${Date.now()}`, { cache: 'no-store' });
+  const latest = res.ok ? (await res.text()).match(/CACHE_NAME = .*v(\d+)/)?.[1] : null;
+  if (!latest) throw new Error('нет ответа');
+  return Number(latest) > Number(VERSION.slice(1)) ? Number(latest) : 0;
+}
 async function lookForNewer() {
   try {
-    // (a stuck service worker from before v116 keeps the answer: out with
-    // it. Only then: done while a new version takes over, it blocked that)
-    const w = Number((await worker).slice(1));
-    if (w < 116) await (await caches.open(`artist-cloud-v${w}`)).delete(new URL('sw.js', location.href).href, { ignoreSearch: true });
-    const res = await fetch('sw.js', { cache: 'no-store' });
-    const latest = res.ok ? (await res.text()).match(/CACHE_NAME = .*(v\d+)/)?.[1] : null;
-    if (!latest || Number(latest.slice(1)) <= Number(VERSION.slice(1)) || versionEl.querySelector('a')) return;
+    const latest = await newerVersion();
+    if (!latest) return;
     dlog('newer', { version: VERSION, latest });
-    const a = document.createElement('a');
-    a.href = 'update.html';
-    a.textContent = `Обновить до ${latest}`;
-    versionEl.append(' · ', a);
+    updateBtn.textContent = `Обновить до v${latest}`;
+    updateBtn.classList.add('newer');
   } catch {
     // offline
   }
 }
+let sayTimer = 0;
+updateBtn.addEventListener('click', async () => {
+  const say = text => {
+    clearTimeout(sayTimer);
+    updateBtn.textContent = text;
+    updateBtn.disabled = false;
+    sayTimer = setTimeout(() => { updateBtn.textContent = 'Обновить'; }, 2500);
+  };
+  clearTimeout(sayTimer);
+  updateBtn.disabled = true;
+  updateBtn.textContent = 'Проверяю…';
+  try {
+    if (await newerVersion()) location.href = 'update.html';
+    else say('Уже последняя');
+  } catch {
+    say('Нет связи');
+  }
+});
 if (navigator.serviceWorker?.controller) {
   // (time for it to arrive by itself first)
   const later = () => setTimeout(lookForNewer, 5000);

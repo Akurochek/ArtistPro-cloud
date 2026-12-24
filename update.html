@@ -13,23 +13,64 @@
 <body>
 <p id="say">Обновляю…</p>
 <script>
-  // The app brought to the newest version by hand, for when the browser's
-  // own update got stuck (Safari on iOS: it stopped asking for sw.js at
-  // all). Only the app's saved files go; the projects are kept elsewhere
-  // (IndexedDB) and aren't touched. Never served from the cache (sw.js).
+  // The app brought to the newest version by hand (the button on the home
+  // screen). Only the app's saved files change; the projects are kept
+  // elsewhere (IndexedDB) and aren't touched. Never served from the cache
+  // (sw.js).
   (async () => {
     const say = document.getElementById('say');
+    const wait = ms => new Promise(r => setTimeout(r, ms));
+    const sw = navigator.serviceWorker;
+
+    // the usual way: the new version sets itself up (all its files, fresh),
+    // takes over, and says its number — then the projects are opened. Till
+    // then the old one stays whole, whatever happens to the connection
+    async function install(latest) {
+      const reg = await sw.register('sw.js', { updateViaCache: 'none' });
+      await reg.update();
+      for (;;) {
+        reg.waiting?.postMessage('take-over');
+        if (reg.active && await versionOf(reg.active) === latest) return true;
+        await wait(200);
+      }
+    }
+    const versionOf = worker => new Promise(resolve => {
+      const ch = new MessageChannel();
+      ch.port1.onmessage = e => resolve(String(e.data));
+      worker.postMessage('version', [ch.port2]);
+      setTimeout(resolve, 1000);
+    });
+
+    // the browser's own update got stuck (Safari on iOS: it stopped asking
+    // for sw.js at all): the old one is thrown out
+    async function throwOut(files) {
+      const mine = new URL('./', location.href).href;
+      const reg = (await sw.getRegistrations()).find(r => r.scope === mine);
+      // (stuck, it may never answer)
+      await Promise.race([reg?.unregister(), wait(3000)]);
+      const clear = async () => { for (const name of await caches.keys()) if (name.startsWith('artist-cloud-')) await caches.delete(name); };
+      // (first: this page's own requests may still be answered from there)
+      await clear();
+      // every file asked for anew: the browser may keep the old ones for
+      // some minutes more, and the page would open with those
+      await Promise.all(files.map(async f => {
+        const r = await fetch(f, { cache: 'reload' });
+        if (!r.ok) throw new Error(f);
+        await r.arrayBuffer(); // (to the end: left halfway, it isn't kept)
+      }));
+      await clear();
+    }
+
     try {
       // first: is there anything to update from (offline, logged out)
       const text = await fetch('sw.js?' + Date.now(), { cache: 'no-store' }).then(r => (r.ok ? r.text() : ''));
-      if (!/CACHE_NAME = /.test(text)) throw new Error('no answer');
-      if ('serviceWorker' in navigator) {
-        const mine = new URL('./', location.href).href;
-        const reg = (await navigator.serviceWorker.getRegistrations()).find(r => r.scope === mine);
-        // (stuck, it may never answer)
-        await Promise.race([reg?.unregister(), new Promise(r => setTimeout(r, 3000))]);
+      const latest = text.match(/CACHE_NAME = .*(v\d+)/)?.[1];
+      if (!latest) throw new Error('no answer');
+      say.textContent = `Обновляю до ${latest}…`;
+      if (sw) {
+        const done = await Promise.race([install(latest).catch(() => false), wait(20000)]);
+        if (!done) await throwOut([...(text.match(/APP_SHELL = \[([^\]]*)\]/)?.[1] ?? '').matchAll(/'([^']+)'/g)].map(m => m[1]));
       }
-      for (const name of await caches.keys()) if (name.startsWith('artist-cloud-')) await caches.delete(name);
       location.replace('./');
     } catch {
       say.innerHTML = 'Не получилось: нет связи.<br><a href="update.html">Ещё раз</a> · <a href="./">К проектам</a>';
