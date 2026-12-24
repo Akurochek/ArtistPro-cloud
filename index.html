@@ -65,7 +65,7 @@
     <!-- what's used now and then: under "⋯", with words -->
     <div id="moreMenu" class="more-menu">
       <button data-icon="share" id="exportBtn" class="menu-item"><span>Экспорт</span></button>
-      <button data-icon="import" id="importBtn" data-native-tap class="menu-item"><span>Импорт</span></button>
+      <button data-icon="import" id="importBtn" class="menu-item"><span>Импорт</span></button>
       <button data-icon="save" id="saveBtn" class="menu-item"><span>Сохранить</span></button>
       <button data-icon="scan" id="fitViewBtn" class="menu-item"><span>Вписать холст</span></button>
       <button data-icon="brush-cleaning" id="clearBtn" class="menu-item"><span>Очистить слой</span></button>
@@ -317,7 +317,18 @@
     </div>
   </div>
 
-  <input type="file" id="importFileInput" accept="image/*,video/*" style="display:none">
+  <div id="importModal" class="modal-overlay">
+    <div class="modal-box">
+      <h2>Импорт</h2>
+      <div class="presets">
+        <button data-icon="video" id="importVideoBtn" data-native-tap class="preset-btn export-choice-btn">Видео — кадрами</button>
+        <button data-icon="image-plus" id="importImageBtn" data-native-tap class="preset-btn export-choice-btn">Картинка</button>
+      </div>
+      <button id="importCancelBtn" class="secondary-btn">Отмена</button>
+    </div>
+  </div>
+  <input type="file" id="videoFileInput" accept="video/*" style="display:none">
+  <input type="file" id="imageFileInput" accept="image/*" style="display:none">
 
   <!-- a video being imported: which piece, which part, how fast -->
   <div id="videoEditor">

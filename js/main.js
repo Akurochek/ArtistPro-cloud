@@ -2838,20 +2838,28 @@ export async function startEditor(choice) {
     openBackgroundDialog({ layerManager, onChange: () => { showLayerOpacity(); scheduleSave(); } });
   });
 
-  // a picture or a video: the phone's own chooser offers both, the file
-  // says which it is
-  const importFileInput = document.getElementById('importFileInput');
-  document.getElementById('importBtn').addEventListener('click', () => {
-    importFileInput.value = '';
-    importFileInput.click();
-  });
-  importFileInput.addEventListener('change', () => {
-    const file = importFileInput.files?.[0];
-    if (!file) return;
-    const video = file.type ? file.type.startsWith('video/') : /\.(mov|mp4|m4v|webm|mkv|avi|3gp)$/i.test(file.name);
-    if (video) importVideoFile(file);
-    else importImageFile(file);
-  });
+  // import: a video or a picture, each with a chooser of its own
+  const importModal = document.getElementById('importModal');
+  const closeImport = () => importModal.classList.remove('open');
+  document.getElementById('importBtn').addEventListener('click', () => importModal.classList.add('open'));
+  document.getElementById('importCancelBtn').addEventListener('click', closeImport);
+  for (const [btnId, inputId, take] of [
+    ['importVideoBtn', 'videoFileInput', file => importVideoFile(file)],
+    ['importImageBtn', 'imageFileInput', file => importImageFile(file)],
+  ]) {
+    const input = document.getElementById(inputId);
+    document.getElementById(btnId).addEventListener('click', () => {
+      closeImport();
+      input.value = '';
+      input.click();
+    });
+    input.addEventListener('change', () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      dlog('import-file', { type: file.type, mb: Math.round(file.size / 1e5) / 10 });
+      take(file);
+    });
+  }
 
   // video → a new JPEG-encoded layer under everything else, one frame per
   // sampled moment. Not undoable (same as adding a layer) — delete the
