@@ -3350,6 +3350,9 @@ input.tween-count {
   color: #b8b8be;
   font-size: 14px;
 }
+#videoEditor .ve-choice button:disabled {
+  opacity: 0.35;
+}
 #videoEditor .ve-choice button.active {
   background: #4a4a50;
   color: #fff;

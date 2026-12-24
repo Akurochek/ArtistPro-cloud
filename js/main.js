@@ -2923,7 +2923,7 @@ export async function startEditor(choice) {
           encoding,
           start: settings.start,
           end: settings.end,
-          step: settings.speed / settings.fps,
+          step: settings.step,
           ticksPerFrame: settings.ticks,
           onProgress: progress.update,
           isCancelled: progress.isCancelled,
@@ -2932,7 +2932,7 @@ export async function startEditor(choice) {
         progress.close();
       }
       if (!frames?.length) return;
-      perf('video-import', ti, { frames: frames.length, encoding, seeThrough, ...extractFrames.took });
+      perf('video-import', ti, { frames: frames.length, own: settings.own, fps: settings.fps, speed: settings.speed, from: settings.start, to: settings.end, encoding, seeThrough, ...extractFrames.took });
 
       const previousActive = layerManager.activeLayer;
       const layer = layerManager.addLayer('Видео', { encoding, atBottom: true });

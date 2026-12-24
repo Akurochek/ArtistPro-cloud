@@ -3,7 +3,7 @@
 // the chosen piece; under it a strip of its pictures with a handle at each
 // end. Placing it on the canvas comes after (VideoPlacement.js).
 
-import { openVideo, seekTo } from './VideoImport.js';
+import { openVideo, seekTo, sampleCount } from './VideoImport.js';
 import { setIcon } from './Icons.js';
 
 const TICKS = 12; // the animation's ticks a second
@@ -23,8 +23,13 @@ export function fmtTime(s) {
   return `${Math.floor(t / 600)}:${String(Math.floor((t % 600) / 10)).padStart(2, '0')},${t % 10}`;
 }
 
-// how many frames come of it
-export const frameCount = ({ start, end, fps, speed }) => Math.ceil(((end - start) * fps) / speed - 1e-6);
+// a video's frame rate from the shortest gap between its pictures: the
+// usual one nearest to it
+const USUAL_FPS = [10, 12, 15, 20, 23.976, 24, 25, 29.97, 30, 48, 50, 59.94, 60];
+function rateOf(gap) {
+  const near = USUAL_FPS.reduce((a, b) => (Math.abs(b * gap - 1) < Math.abs(a * gap - 1) ? b : a));
+  return Math.abs(near * gap - 1) < 0.05 ? near : 1 / gap;
+}
 
 // a crop rectangle resized by the edges held ({ l, r, t, b }) to point pt,
 // inside W x H; ratio: width / height to keep, or 0
@@ -60,7 +65,8 @@ export function resizeCrop(c, held, pt, W, H, ratio, min = MIN_CROP) {
   };
 }
 
-// resolves with { start, end, fps, ticks, speed, crop, traceMode } or null
+// resolves with { start, end, step (s of video per frame), ticks (of the
+// animation per frame), crop, traceMode, … } or null
 // if cancelled. crop: { x, y, w, h } as parts of the picture, or null — all
 // of it. before: what an earlier call gave (back from the placing step)
 export function openVideoEditor(opened, file, { canvasRatio, before = null }) {
@@ -81,14 +87,20 @@ export function openVideoEditor(opened, file, { canvasRatio, before = null }) {
   const s = {
     start: 0,
     end: duration > LONG_S ? FIRST_S : duration,
-    fps: 6,
+    fps: 12, // or 'all': every picture of the video, one a tick (slower
+    // than it was, when it has more than 12 a second)
     speed: 1,
     crop: null,
     cropMode: 'all', // 'all' | 'free' | 'canvas'
     traceMode: true,
     ...before,
   };
-  const minLen = () => Math.min(duration, s.speed / s.fps);
+  let own = before?.own ?? 0; // the video's own frame rate, once it's known
+  const step = () => (s.fps === 'all' ? 1 / Math.max(TICKS, own || 30) : s.speed / s.fps);
+  const ticks = () => (s.fps === 'all' ? 1 : TICKS / s.fps);
+  // how fast it's watched: as it will go
+  const pace = () => (step() * TICKS) / ticks();
+  const minLen = () => Math.min(duration, step());
   let shown = { a: 0, b: duration }; // the stretch of time the strip shows
   let closed = false;
   const off = []; // undoes every listener
@@ -146,7 +158,7 @@ export function openVideoEditor(opened, file, { canvasRatio, before = null }) {
       video.pause();
       return;
     }
-    video.playbackRate = s.speed;
+    video.playbackRate = pace();
     if (headAt < s.start || headAt > s.end - 0.05) seek(s.start);
     video.play().catch(() => { if (!closed && playing) setPlaying(false); });
     raf = requestAnimationFrame(tick);
@@ -250,10 +262,10 @@ export function openVideoEditor(opened, file, { canvasRatio, before = null }) {
     windowEl.style.width = `${Math.max(0, b - a)}px`;
     $('veStartLabel').textContent = fmtTime(s.start);
     $('veEndLabel').textContent = fmtTime(s.end);
-    const n = frameCount(s);
+    const n = sampleCount(s.start, s.end, step());
     const mb = Math.max(1, Math.round((n * APPROX_FRAME_KB) / 1024));
     const info = $('veInfo');
-    info.textContent = `${((n * TICKS) / s.fps / TICKS).toFixed(1).replace('.', ',')} с · кадров: ${n} · ≈ ${mb} МБ`;
+    info.textContent = `${((n * ticks()) / TICKS).toFixed(1).replace('.', ',')} с · кадров: ${n} · ≈ ${mb} МБ`;
     info.classList.toggle('warn', n > WARN_FRAMES);
     okBtn.disabled = n < 1;
     // looking closer makes sense only for a small part of the video
@@ -398,10 +410,44 @@ export function openVideoEditor(opened, file, { canvasRatio, before = null }) {
   choice('veCropMode', () => s.cropMode, setCropMode);
   choice('veSpeed', () => s.speed, v => {
     s.speed = Number(v);
-    video.playbackRate = s.speed;
-    showTrim();
+    repace();
   });
-  choice('veFps', () => s.fps, v => { s.fps = Number(v); showTrim(); });
+  choice('veFps', () => s.fps, v => {
+    s.fps = v === 'all' ? v : Number(v);
+    repace();
+  });
+  function repace() {
+    // (every picture on a tick of its own: there's no other speed)
+    for (const b of $('veSpeed').children) b.disabled = s.fps === 'all';
+    video.playbackRate = pace();
+    showTrim();
+  }
+  repace();
+
+  // the frame rate: from the pictures as they're shown
+  if (!own && 'requestVideoFrameCallback' in video) {
+    let last = null;
+    let gap = Infinity;
+    let seen = 0;
+    const onPicture = (_now, meta) => {
+      if (closed) return;
+      const d = last === null ? 0 : meta.mediaTime - last;
+      last = meta.mediaTime;
+      if (playing && d > 0.004 && d < 0.5) {
+        seen++;
+        if (d < gap * 0.97) {
+          gap = d;
+          if (seen >= 4) learn();
+        } else if (seen === 4) learn();
+      }
+      if (seen < 60) video.requestVideoFrameCallback(onPicture);
+    };
+    const learn = () => {
+      own = rateOf(gap);
+      if (s.fps === 'all') repace();
+    };
+    video.requestVideoFrameCallback(onPicture);
+  }
   mark(traceBtn, s.traceMode);
   on(traceBtn, 'click', () => { s.traceMode = !s.traceMode; mark(traceBtn, s.traceMode); });
 
@@ -427,6 +473,6 @@ export function openVideoEditor(opened, file, { canvasRatio, before = null }) {
       resolve(result);
     };
     on($('veCancelBtn'), 'click', () => finish(null));
-    on(okBtn, 'click', () => finish({ ...s, ticks: TICKS / s.fps }));
+    on(okBtn, 'click', () => finish({ ...s, own, step: step(), ticks: ticks() }));
   });
 }
