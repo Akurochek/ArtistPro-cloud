@@ -1477,14 +1477,13 @@ export async function startEditor(choice) {
       step: 3 / (view.scale * pose.scale),
       strength: softStrength[tool],
       rgb: hexToRgba(strokeColor).slice(0, 3),
-      paint: (rect, mask) => {
+      erase,
+      under: (x, y) => ({ canvas: od.before.canvas, x, y }),
+      paint: (rect, img) => {
         if (!erase) growPiece(obj, od, { x0: rect.x / k0, y0: rect.y / k0, x1: (rect.x + rect.w) / k0, y1: (rect.y + rect.h) / k0 });
         const dx = Math.round(od.ox * k0);
         const dy = Math.round(od.oy * k0);
-        const ctx = obj.piece.canvas.getContext('2d');
-        ctx.save();
-        paintSoft(ctx, rect.x + dx, rect.y + dy, rect.w, rect.h, mask, erase, od.before.canvas, dx, dy);
-        ctx.restore();
+        obj.piece.canvas.getContext('2d').putImageData(img, rect.x + dx, rect.y + dy);
         display.invalidate();
       },
     }) : new StrokeRenderer((box, draw) => {
@@ -2200,19 +2199,6 @@ export async function startEditor(choice) {
     return { x: x0, y: y0, w: Math.ceil((b.x1 + margin) * dpr) - x0, h: Math.ceil((b.y1 + margin) * dpr) - y0 };
   }
 
-  // a soft stroke's piece at x, y (pixels): what was there before the
-  // stroke (its canvas, x and y moved by dx, dy there) and the mask over it
-  function paintSoft(ctx, x, y, w, h, mask, erase, was, dx = 0, dy = 0) {
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.beginPath();
-    ctx.rect(x, y, w, h);
-    ctx.clip();
-    ctx.clearRect(x, y, w, h);
-    if (was) ctx.drawImage(was, dx, dy);
-    ctx.globalCompositeOperation = erase ? 'destination-out' : 'source-over';
-    ctx.drawImage(mask, 0, 0, w, h, x, y, w, h);
-  }
-
   function beginDraw(e) {
     const layer = layerManager.activeLayer;
     if (!layer) return;
@@ -2237,13 +2223,13 @@ export async function startEditor(choice) {
       step: 3 / view.scale,
       strength: softStrength[tool],
       rgb: hexToRgba(strokeColor).slice(0, 3),
-      paint: (rect, mask) => {
-        history.touch(rect);
-        frame.drawWith(rect, (ctx, ox, oy) => {
-          const snap = before.get(`${ox / TILE},${oy / TILE}`);
-          paintSoft(ctx, rect.x - ox, rect.y - oy, rect.w, rect.h, mask, erase, snap?.canvas);
-        }, { create: !erase });
+      erase,
+      // (its squares are the tiles)
+      under: (x, y) => {
+        history.touch({ x, y, w: TILE, h: TILE });
+        return { canvas: before.get(`${x / TILE},${y / TILE}`)?.canvas, x: 0, y: 0 };
       },
+      paint: (rect, img) => frame.drawWith(rect, (ctx, ox, oy) => ctx.putImageData(img, rect.x - ox, rect.y - oy), { create: !erase }),
     }) : new StrokeRenderer((box, draw) => {
       const rect = dirtyPx(layer, box, 1);
       history.touch(rect);

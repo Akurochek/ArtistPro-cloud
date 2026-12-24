@@ -26,22 +26,28 @@ ALPHA[STEPS] = 255;
 export class SoftStroke {
   // scale: pixels in a unit; step: moves shorter than this (units) wait for
   // the next ones; strength 0…1: how much one pass covers in its middle;
-  // rgb: the colour, [r, g, b];
-  // paint(rect, mask): put rect (pixels, inside one CELL square) back as it
-  // was before the stroke, then lay mask over it (its top left at rect's)
-  constructor({ scale = 1, step = 0, strength = 0.25, rgb = [0, 0, 0], paint }) {
+  // rgb: the colour, [r, g, b]; erase: takes paint away instead;
+  // under(x, y): the picture as it was before the stroke, over the CELL
+  // square with its corner at x, y (pixels) — { canvas, x, y }, that corner
+  // on the canvas — or null, nothing there;
+  // paint(rect, img): img (ImageData) are rect's pixels now (rect inside
+  // one CELL square)
+  //
+  // The pixels are worked out here and written straight where they go. (Laid
+  // over through a canvas used again for each piece, Safari drew some of
+  // them with what the canvas held later: blank squares in the stroke.)
+  constructor({ scale = 1, step = 0, strength = 0.25, rgb = [0, 0, 0], erase = false, under, paint }) {
     this.scale = scale;
     this.step = step * scale;
     this.rgb = rgb;
+    this.erase = erase;
+    this.under = under;
     this.paint = paint;
     // a pass over the middle sums to 16/15 of the radius
     this.perPass = (-Math.log(1 - 0.995 * strength) * 15) / 16;
     this.cells = new Map(); // "cx,cy" -> { cx, cy, d, box }
     this.lines = [];
     this.raf = 0;
-    this.mask = document.createElement('canvas');
-    this.mask.width = this.mask.height = CELL;
-    this.mctx = this.mask.getContext('2d');
   }
 
   _point(p, size) {
@@ -107,7 +113,6 @@ export class SoftStroke {
     this.raf = 0;
     this.lines = [];
     this.cells.clear();
-    this.mask.width = this.mask.height = 0;
   }
 
   _flush() {
@@ -200,6 +205,22 @@ export class SoftStroke {
     );
   }
 
+  // the pixels before the stroke over a square (read once), or null
+  _was(cell) {
+    if (cell.was !== undefined) return cell.was;
+    const from = this.under(cell.cx * CELL, cell.cy * CELL);
+    cell.was = null;
+    if (from?.canvas) {
+      const c = document.createElement('canvas');
+      c.width = c.height = CELL;
+      const ctx = c.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(from.canvas, -from.x, -from.y);
+      cell.was = ctx.getImageData(0, 0, CELL, CELL).data;
+      c.width = c.height = 0;
+    }
+    return cell.was;
+  }
+
   // a square's changed part as pixels
   _show(cell) {
     const { x0, y0, x1, y1 } = cell.box;
@@ -207,26 +228,58 @@ export class SoftStroke {
     const w = x1 - x0;
     const h = y1 - y0;
     if (w <= 0 || h <= 0) return;
-    const img = this.mctx.createImageData(w, h);
+    const k = STEPS / FULL;
+    const { d } = cell;
+    if (!cell.any) {
+      // (nothing visible in this square yet: it's left alone)
+      const least = 0.5 / k;
+      for (let y = y0; y < y1 && !cell.any; y++) {
+        for (let i = y * CELL + x0, to = y * CELL + x1; i < to; i++) {
+          if (d[i] >= least && ALPHA[Math.min(STEPS, (d[i] * k + 0.5) | 0)]) {
+            cell.any = true;
+            break;
+          }
+        }
+      }
+      if (!cell.any) return;
+    }
+    const was = this._was(cell);
+    if (this.erase && !was) return;
+    const img = new ImageData(w, h);
     const px = img.data;
     const [r, g, b] = this.rgb;
-    const k = STEPS / FULL;
-    let any = false;
     let j = 0;
     for (let y = y0; y < y1; y++) {
       let i = y * CELL + x0;
       for (let x = x0; x < x1; x++, i++, j += 4) {
-        const a = ALPHA[Math.min(STEPS, (cell.d[i] * k + 0.5) | 0)];
-        if (!a) continue;
-        any = true;
-        px[j] = r;
-        px[j + 1] = g;
-        px[j + 2] = b;
-        px[j + 3] = a;
+        const a = ALPHA[Math.min(STEPS, (d[i] * k + 0.5) | 0)];
+        const n = i * 4;
+        const wa = was ? was[n + 3] : 0;
+        if (!wa) {
+          if (a && !this.erase) {
+            px[j] = r;
+            px[j + 1] = g;
+            px[j + 2] = b;
+            px[j + 3] = a;
+          }
+          continue;
+        }
+        if (this.erase || !a) {
+          px[j] = was[n];
+          px[j + 1] = was[n + 1];
+          px[j + 2] = was[n + 2];
+          px[j + 3] = (wa * (255 - a)) / 255;
+          continue;
+        }
+        // the paint over what was there
+        const left = (wa * (255 - a)) / 255;
+        const all = a + left;
+        px[j] = (r * a + was[n] * left) / all;
+        px[j + 1] = (g * a + was[n + 1] * left) / all;
+        px[j + 2] = (b * a + was[n + 2] * left) / all;
+        px[j + 3] = all;
       }
     }
-    if (!any) return;
-    this.mctx.putImageData(img, 0, 0);
-    this.paint({ x: cell.cx * CELL + x0, y: cell.cy * CELL + y0, w, h }, this.mask);
+    this.paint({ x: cell.cx * CELL + x0, y: cell.cy * CELL + y0, w, h }, img);
   }
 }
