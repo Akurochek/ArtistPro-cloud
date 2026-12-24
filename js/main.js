@@ -1467,7 +1467,7 @@ export async function startEditor(choice) {
       draw(ctx);
       ctx.restore();
       display.invalidate();
-    });
+    }, { unit: 1 / (view.scale * pose.scale) });
     objDraw = od;
     mode = 'objDraw';
     od.renderer.begin(toLocal(docPointFromEvent(e)), size / pose.scale);
@@ -2211,6 +2211,7 @@ export async function startEditor(choice) {
       }, { create: !erase });
     });
     strokeRenderer.whole = Boolean(before);
+    strokeRenderer.unit = 1 / view.scale;
     strokeRenderer.fixedWidth = guide ? strokeSize : null;
     strokeRenderer.begin(docPointFromEvent(e), strokeSize);
     trackDrawRing(e);

@@ -1,13 +1,58 @@
-// points closer than this (document px) to the previous one add nothing but
-// jitter — skipped
+// Touch positions come in whole steps and the hand trembles a little: drawn
+// through as they are, a straight line comes out wavy — the more so the
+// slower it's drawn (many samples close together). So each sample is moved
+// onto a straight line fitted through its neighbours along the path (the
+// near ones count more). How far along it looks is by distance, not by the
+// number of samples, and as wide as the path there is straight: from the
+// narrowest width up, a wider fit is taken only while the samples keep
+// within about a pixel of it. Straight runs come out straight; small
+// curves and corners keep their shape.
+//
+// All in screen pixels (`unit`: how many of the stroke's units one is).
+const WIDTHS = [2, 4, 8, 16]; // how far a fit looks (the bell curve's sigma)
+const REACH = 2.5; // sigmas: samples further than this don't count
+const FIT_GOOD = 0.45; // off the fitted line (rms) by this much: taken whole
+const FIT_BAD = 0.8; // by this much: not at all
+// samples closer than this (screen px) to the previous one: nothing but jitter
 const MIN_STEP = 0.5;
+// a sample this far (along the path) behind the finger no longer moves
+const SETTLED = REACH * WIDTHS[WIDTHS.length - 1];
 
-// each new sample is pulled this far toward the finger from the last one
-// drawn (the rest: where the line already was). Touch positions come in
-// steps and wobble a little; drawn through as they are, zoomed in the
-// line's edge shows them as small steps. Half-way smooths that out with
-// hardly any lag (the line still ends exactly where the finger lifted).
-const FOLLOW = 0.4;
+// raw[i] smoothed. raw: { x, y, pressure, s: how far along the path }
+function smoothed(raw, i, unit) {
+  const c = raw[i];
+  const out = { x: c.x, y: c.y, pressure: c.pressure };
+  for (const width of WIDTHS) {
+    const sigma = width * unit;
+    const reach = REACH * sigma;
+    let w = 0, t = 0, tt = 0, x = 0, y = 0, tx = 0, ty = 0, xx = 0, yy = 0, pr = 0;
+    const add = q => {
+      const d = q.s - c.s;
+      const k = Math.exp((-d * d) / (2 * sigma * sigma));
+      const qx = q.x - c.x;
+      const qy = q.y - c.y;
+      w += k; t += k * d; tt += k * d * d;
+      x += k * qx; y += k * qy; tx += k * d * qx; ty += k * d * qy;
+      xx += k * qx * qx; yy += k * qy * qy;
+      pr += k * q.pressure;
+    };
+    for (let j = i; j >= 0 && c.s - raw[j].s <= reach; j--) add(raw[j]);
+    for (let j = i + 1; j < raw.length && raw[j].s - c.s <= reach; j++) add(raw[j]);
+    const vt = tt - (t * t) / w;
+    if (vt < 1e-9) continue; // no neighbours this near
+    const bx = (tx - (t * x) / w) / vt;
+    const by = (ty - (t * y) / w) / vt;
+    const off = (xx - (x * x) / w - bx * bx * vt + yy - (y * y) / w - by * by * vt) / w;
+    const rms = Math.sqrt(Math.max(0, off)) / unit;
+    const take = Math.max(0, Math.min(1, (FIT_BAD - rms) / (FIT_BAD - FIT_GOOD)));
+    if (!take) break;
+    out.x += (c.x + (x - bx * t) / w - out.x) * take;
+    out.y += (c.y + (y - by * t) / w - out.y) * take;
+    out.pressure += (pr / w - out.pressure) * take;
+    if (take < 1) break;
+  }
+  return out;
+}
 
 // reflection of `b` through `a` — stands in for the missing neighbour
 // before the first / after the last sample when there are only two
@@ -49,8 +94,10 @@ function segmentControls(p0, p1, p2, p3) {
 
 // Draws a stroke incrementally as it comes in, as a Catmull–Rom spline
 // through the samples. A segment needs the sample after it to know its
-// shape, so drawing runs one sample behind the finger; end() draws the
-// rest. (The previous approach — straight first piece, then curves between
+// shape, and a sample moves a little while more come after it (smoothed):
+// with `whole` the last bit, up to the finger, is drawn anew with every
+// sample; without it drawing runs that bit behind and end() draws it.
+// (The previous approach — straight first piece, then curves between
 // midpoints — showed a straight bit and a corner at the start of fast
 // strokes, where samples are far apart.)
 //
@@ -69,10 +116,13 @@ export class StrokeRenderer {
   // (box.redraw) to put that back first (the caller knows it). Without it
   // pieces are drawn one over another and their soft edges add up at the
   // joins: a small bump on the edge at each one.
-  constructor(paint, { whole = false } = {}) {
+  constructor(paint, { whole = false, unit = 1 } = {}) {
     this.paint = paint;
+    this.unit = unit; // a screen pixel in the stroke's units
     this.whole = whole;
-    this.points = [];
+    this.raw = []; // as they came
+    this.points = []; // smoothed
+    this.settled = 0; // points before this one are final
     this.segs = [];
     this.baseWidth = 1;
     // set: every piece this wide, whatever the pressure (fill borders)
@@ -117,7 +167,9 @@ export class StrokeRenderer {
 
   begin(point, baseWidth) {
     this.points = [point];
-    this.raw = point;
+    this.raw = [{ ...point, s: 0 }];
+    this.settled = 0;
+    this.baseWidth = baseWidth;
     this.segs = [];
     if (this.whole) {
       const w = this.fixedWidth ?? baseWidth * point.pressure;
@@ -127,7 +179,6 @@ export class StrokeRenderer {
       this.paint(box, ctx => this._drawAll(ctx, box));
       return;
     }
-    this.baseWidth = baseWidth;
     const radius = (this.fixedWidth ?? baseWidth * point.pressure) / 2;
     const m = radius + 1;
     this.paint({ x0: point.x - m, y0: point.y - m, x1: point.x + m, y1: point.y + m }, ctx => {
@@ -139,21 +190,44 @@ export class StrokeRenderer {
   }
 
   extend(point, baseWidth) {
-    const last = this.points[this.points.length - 1];
-    this.raw = point;
-    if (last) {
-      point = {
-        ...point,
-        x: last.x + (point.x - last.x) * FOLLOW,
-        y: last.y + (point.y - last.y) * FOLLOW,
-        pressure: last.pressure + (point.pressure - last.pressure) * FOLLOW,
-      };
-    }
-    if (last && Math.hypot(point.x - last.x, point.y - last.y) < MIN_STEP) return;
+    const last = this.raw[this.raw.length - 1];
+    if (!last) return;
+    const step = Math.hypot(point.x - last.x, point.y - last.y);
+    if (step < MIN_STEP * this.unit) return;
     this.baseWidth = baseWidth;
-    this.points.push(point);
-    const n = this.points.length;
-    if (n >= 3) this._segment(n - 3); // the segment that just got its right-hand neighbour
+    this.raw.push({ ...point, s: last.s + step });
+    this._update(false);
+  }
+
+  // smooths the samples that can still move and draws what's new
+  _update(ended) {
+    const { raw, points } = this;
+    const n = raw.length;
+    if (n < 2) return;
+    const from = this.settled;
+    // (what's drawn piece by piece starts at the dot already there)
+    for (let i = from; i < n; i++) points[i] = i === 0 && !this.whole ? raw[0] : smoothed(raw, i, this.unit);
+    const end = raw[n - 1].s - SETTLED * this.unit;
+    while (this.settled < n && (ended || raw[this.settled].s < end)) this.settled++;
+    if (!this.whole) {
+      // only pieces whose four samples are final
+      const upTo = ended ? n - 1 : this.settled - 2;
+      for (let i = Math.max(0, from - 2); i < upTo; i++) this._segment(i);
+      return;
+    }
+    // the pieces a moved sample shapes go (the dot too, once there's a
+    // line) and are made again; the area of both is redrawn
+    const first = Math.max(0, from - 2);
+    const area = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity, redraw: true };
+    const cover = b => {
+      area.x0 = Math.min(area.x0, b.x0);
+      area.y0 = Math.min(area.y0, b.y0);
+      area.x1 = Math.max(area.x1, b.x1);
+      area.y1 = Math.max(area.y1, b.y1);
+    };
+    while (this.segs.length && (this.segs[this.segs.length - 1].dot || this.segs[this.segs.length - 1].i >= first)) cover(this.segs.pop().box);
+    for (let i = first; i < n - 1; i++) cover(this._segment(i));
+    this.paint(area, ctx => this._drawAll(ctx, area));
   }
 
   // draws samples[i] → samples[i + 1]
@@ -173,10 +247,8 @@ export class StrokeRenderer {
     const ys = [p1.y, c1.y, c2.y, p2.y];
     const box = { x0: Math.min(...xs) - m, y0: Math.min(...ys) - m, x1: Math.max(...xs) + m, y1: Math.max(...ys) + m };
     if (this.whole) {
-      box.redraw = true;
       this.segs.push({ p1, c1, c2, p2, key: widthKey(lineWidth), i, box });
-      this.paint(box, ctx => this._drawAll(ctx, box));
-      return;
+      return box; // (drawn by _update)
     }
     this.paint(box, ctx => {
       ctx.lineWidth = lineWidth;
@@ -185,19 +257,13 @@ export class StrokeRenderer {
       ctx.bezierCurveTo(c1.x, c1.y, c2.x, c2.y, p2.x, p2.y);
       ctx.stroke();
     });
+    return box;
   }
 
-  // the last segment, up to where the finger lifted
+  // the finger lifted: what's left is drawn
   end() {
-    // up to where the finger really lifted
-    const last = this.points[this.points.length - 1];
-    if (this.raw && last && Math.hypot(this.raw.x - last.x, this.raw.y - last.y) >= MIN_STEP) {
-      this.points.push(this.raw);
-      if (this.points.length >= 3) this._segment(this.points.length - 3);
-    }
-    this.raw = null;
-    const n = this.points.length;
-    if (n >= 2) this._segment(n - 2);
+    if (!this.whole) this._update(true);
+    this.raw = [];
     this.points = [];
   }
 }
