@@ -4,12 +4,12 @@ import { compute } from './Compute.js';
 import { Display } from './Display.js';
 import { setIcon } from './Icons.js';
 import { ColorWheel } from './ColorWheel.js';
-import { mergeDown } from './MergeLayers.js';
+import { mergeLayers, framesFor } from './MergeLayers.js';
 import { LayerManager, drawImageCover } from './LayerManager.js';
 import { History, snapshotProject, sameProject } from './History.js';
 import { StrokeRenderer } from './Stroke.js';
 import { SoftStroke } from './SoftStroke.js';
-import { isClipped, baseOf, paintLayers, StackPads } from './LayerStack.js';
+import { isClipped, baseOf, paintLayers, planMerge, StackPads } from './LayerStack.js';
 import { LayersPanel } from './LayersPanel.js';
 import { ViewTransform } from './ViewTransform.js';
 import { centroid, distance, angle } from './GestureMath.js';
@@ -63,6 +63,13 @@ const layerOpacityUpBtn = document.getElementById('layerOpacityUpBtn');
 const sizeDownBtn = document.getElementById('sizeDownBtn');
 const sizeUpBtn = document.getElementById('sizeUpBtn');
 const brushSizeRow = document.getElementById('brushSizeRow');
+const layersTitleEl = document.getElementById('layersTitle');
+const layersSelectBtn = document.getElementById('layersSelectBtn');
+const layersAllBtn = document.getElementById('layersAllBtn');
+const pickMergeBtn = document.getElementById('pickMergeBtn');
+const pickCopyBtn = document.getElementById('pickCopyBtn');
+const pickHideBtn = document.getElementById('pickHideBtn');
+const pickDeleteBtn = document.getElementById('pickDeleteBtn');
 const brushKindRow = document.getElementById('brushKindRow');
 const kindHardBtn = document.getElementById('kindHardBtn');
 const kindSoftBtn = document.getElementById('kindSoftBtn');
@@ -399,7 +406,10 @@ export async function startEditor(choice) {
       timeline.render();
       renderOnionSkin();
     },
-    onMerge: layer => mergeLayerDown(layer),
+    onMerge: layers => mergePicked(layers),
+    onCopy: layers => copyPicked(layers),
+    onDelete: layers => deletePicked(layers),
+    onSelect: layers => showLayerSelection(layers),
     onAddShade: layer => addShadeLayer(layer),
     // a layer picked: the frame strip shows its frames, the panel closes
     onPick: () => {
@@ -412,19 +422,6 @@ export async function startEditor(choice) {
       if (layer.tint && !layerManager.tintsShown) setLayerColors(true);
       else timeline.render();
       scheduleSave();
-    },
-    onBeforeRemove: layer => {
-      stopPlayback();
-      // a lifted selection or a stroke in progress belongs to some layer —
-      // settle it before anything is deleted
-      if (floatingFragment) clearSelection();
-      // (its undo steps stay: undoing the deletion brings it back, and
-      // they apply to it again)
-    },
-    onRemoved: (layer, index) => {
-      history.pushRemoveLayer(layer, index);
-      updateHistoryButtons();
-      showSaveToast('Слой удалён — «Отменить» вернёт', 'ok', 2200);
     },
   });
   layersPanel.render();
@@ -540,47 +537,111 @@ export async function startEditor(choice) {
 
   // onion skin is drawn by Display from the neighbouring frames — make
   // sure they're decoded, then redraw
-  // a piece taken from `layer` onto a layer of its own (`made`, just added
-  // over it) looks as it did there: tied and laid over the same way
-  function keepTie(layer, made) {
-    const tied = isClipped(layerManager.layers, layerManager.layers.indexOf(layer));
-    made.blend = layer.blend;
-    if (tied) made.clip = true;
-  }
+  // ---- layers merged / copied / deleted / hidden, one or several. Each is
+  // one step for undo: the project as it was comes back (scheduleSave
+  // notes the change), the layers taken out keep their frames for that ----
 
-  // a layer merged into the one under it (undone as one step)
-  async function mergeLayerDown(upper) {
-    const i = layerManager.layers.indexOf(upper);
-    const lower = layerManager.layers[i - 1];
-    if (!lower) return;
+  // a lifted piece, playback: settled before the layers change
+  function settleForLayers() {
     stopPlayback();
     if (floatingFragment) clearSelection();
-    showExportProgress('Объединение слоёв…');
-    let result = null;
-    try {
-      result = await mergeDown(layerManager, upper, (done, total) => updateExportProgress(done, total, 'Объединение слоёв…'));
-    } catch (e) {
-      alert('Не удалось объединить слои: ' + e.message);
-    } finally {
-      hideExportDialog();
-    }
-    if (!result) return;
-    // undo steps of either layer no longer fit their frames
-    history.forgetLayer(upper.id);
-    history.forgetLayer(lower.id);
-    // the merged frames on the lower layer (opacity and colour baked into
-    // the pixels, running from 0); both layers as they were kept, so the
-    // merge can be undone
-    const before = lower.swapState({ frames: result.frames, encoding: result.encoding, opacity: result.opacity, start: 0, tint: null, clip: lower.clip, blend: lower.blend });
-    const taken = layerManager.detachLayer(upper.id);
-    history.pushMerge(lower, upper, taken?.index ?? i, before);
-    layerManager.setActive(lower.id);
-    lower.syncToTime(layerManager.playhead);
-    updateHistoryButtons();
+    noteProjectChange();
+  }
+
+  function layersChanged() {
+    layersPanel.endSelect();
     layersPanel.render();
     timeline.render();
     renderOnionSkin();
+    scheduleSave(); // (notes the step — before the buttons take the new state as the base)
+    updateHistoryButtons();
+  }
+
+  const layersWord = n => (n % 10 === 1 && n % 100 !== 11 ? 'слой' : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 'слоя' : 'слоёв');
+
+  let merging = false;
+  async function mergePicked(picked) {
+    if (merging) return;
+    settleForLayers();
+    const plan = planMerge(layerManager.layers, new Set(picked));
+    if (plan.error) {
+      showSaveToast(plan.error, 'error', 3500);
+      return;
+    }
+    merging = true;
+    showExportProgress('Объединение слоёв…');
+    let merged = null;
+    try {
+      merged = await mergeLayers(layerManager.layers, plan, (done, total) => updateExportProgress(done, total, 'Объединение слоёв…'));
+    } catch (e) {
+      alert('Не удалось объединить слои: ' + e.message);
+    } finally {
+      merging = false;
+      hideExportDialog();
+    }
+    if (!merged) return;
+    // in the topmost one's place, called as the bottom one
+    const { parts } = plan;
+    const top = parts[parts.length - 1];
+    const layer = layerManager.addLayer(parts[0].name, { encoding: merged.encoding });
+    layer.replaceFrames(framesFor(layer, merged.pieces));
+    layer.start = merged.start;
+    Object.assign(layer, { opacity: plan.opacity, blend: plan.blend, clip: plan.clip });
+    layerManager.putInPlace(layer, parts, top);
+    layerManager.setActive(layer.id);
+    layer.syncToTime(layerManager.playhead);
+    layersChanged();
+    showSaveToast(`Объединено: ${parts.length} ${layersWord(parts.length)}`, 'ok', 2200);
+  }
+
+  function copyPicked(picked) {
+    if (!picked.length) return;
+    settleForLayers();
+    layerManager.copyLayers(picked);
+    layersChanged();
+  }
+
+  function deletePicked(picked) {
+    settleForLayers();
+    if (!layerManager.takeOut(new Set(picked))) return;
+    layersChanged();
+    showSaveToast(picked.length === 1 ? 'Слой удалён — «Отменить» вернёт' : `Удалено: ${picked.length} ${layersWord(picked.length)} — «Отменить» вернёт`, 'ok', 2200);
+  }
+
+  // all shown, or — if any of them is — all hidden
+  function togglePicked(picked) {
+    const show = !picked.some(l => l.visible);
+    for (const l of picked) {
+      l.visible = show;
+      l.applyVisualState();
+    }
+    layersPanel.render();
+    timeline.render();
     scheduleSave();
+  }
+
+  // the panel while layers are picked out: how many, and what to do with them
+  function showLayerSelection(picked) {
+    const on = Boolean(picked);
+    layersPanelEl.classList.toggle('selecting', on);
+    layersTitleEl.textContent = on ? (picked.length ? `Выбрано: ${picked.length}` : 'Выберите слои') : 'Слои';
+    layersSelectBtn.textContent = on ? 'Готово' : 'Выбрать';
+    if (!on) return;
+    const all = picked.length === layerManager.layers.length;
+    layersAllBtn.textContent = all ? 'Снять' : 'Все';
+    pickMergeBtn.disabled = picked.length < 2;
+    pickCopyBtn.disabled = pickHideBtn.disabled = !picked.length;
+    pickDeleteBtn.disabled = !picked.length || all; // one always stays
+    const hide = picked.some(l => l.visible) || !picked.length;
+    setIcon(pickHideBtn, hide ? 'eye-off' : 'eye');
+    pickHideBtn.querySelector('span').textContent = hide ? 'Скрыть' : 'Показать';
+  }
+
+  // a piece taken from `layer` onto a layer of its own (`made`, just added
+  // over it) looks as it did there: tied and laid over the same way
+  function keepTie(layer, made) {
+    made.blend = layer.blend;
+    if (isClipped(layerManager.layers, layerManager.layers.indexOf(layer))) made.clip = true;
   }
 
   function renderOnionSkin() {
@@ -859,12 +920,15 @@ export async function startEditor(choice) {
     layer.opacity = Math.max(0, Math.min(100, Math.round(pct))) / 100;
     layer.applyVisualState();
     showLayerOpacity();
-    // the row's own slider (its "⋯" settings) shows it too
-    const own = layer._rowEl?.querySelector('input[type=range]');
-    if (own) own.value = String(Math.round(layer.opacity * 100));
     scheduleSave();
   }
   document.getElementById('layersCloseBtn').addEventListener('click', () => setLayersPanelOpen(false));
+  layersSelectBtn.addEventListener('click', () => (layersPanel.selected ? layersPanel.endSelect() : layersPanel.startSelect()));
+  layersAllBtn.addEventListener('click', () => layersPanel.selectAll());
+  pickMergeBtn.addEventListener('click', () => mergePicked(layersPanel.picked));
+  pickCopyBtn.addEventListener('click', () => copyPicked(layersPanel.picked));
+  pickHideBtn.addEventListener('click', () => togglePicked(layersPanel.picked));
+  pickDeleteBtn.addEventListener('click', () => deletePicked(layersPanel.picked));
   layerOpacitySlider.addEventListener('input', e => setLayerOpacity(Number(e.target.value)));
   onTapOrHold(layerOpacityDownBtn, () => setLayerOpacity(layerManager.activeLayer.opacity * 100 - 1));
   onTapOrHold(layerOpacityUpBtn, () => setLayerOpacity(layerManager.activeLayer.opacity * 100 + 1));
@@ -881,6 +945,7 @@ export async function startEditor(choice) {
       const room = app.height - bottom - 64;
       layersPanelEl.style.height = `${Math.max(220, Math.min(440, room))}px`;
     }
+    if (!open) layersPanel.endSelect();
     layersPanelEl.classList.toggle('open', open);
     layersBackdropEl.classList.toggle('show', open);
   }

@@ -1,5 +1,5 @@
 import { Layer } from './Layer.js';
-import { placeAbove } from './LayerStack.js';
+import { placeAbove, isClipped } from './LayerStack.js';
 import { ObjectLayer } from './ObjectLayer.js';
 import { setKeepProvider, setPreviewKeepProvider, previewSizeNow, invalidateDisplay } from './Frame.js';
 
@@ -170,64 +170,94 @@ export class LayerManager {
     else this.activeIndex = Math.min(idx, this.layers.length - 1);
   }
 
-  // takes a layer out without letting its frames go (undo may put it back)
-  detachLayer(id) {
-    const idx = this.layers.findIndex(l => l.id === id);
-    if (idx === -1 || this.layers.length <= 1) return null;
-    const activeId = this.activeLayer?.id;
-    const [layer] = this.layers.splice(idx, 1);
-    invalidateDisplay();
-    if (activeId !== id) this.setActive(activeId);
-    else this.activeIndex = Math.min(idx, this.layers.length - 1);
-    return { layer, index: idx };
+  // layers taken out, their frames kept (undo may bring them back: the
+  // project's snapshot has them). At least one always stays
+  takeOut(gone) {
+    const left = this.layers.filter(l => !gone.has(l));
+    if (!left.length || left.length === this.layers.length) return false;
+    const active = this.activeLayer;
+    const at = this.layers.indexOf(active);
+    this._setOrder(left);
+    // the active one gone: the nearest one under it
+    if (gone.has(active)) this.activeIndex = Math.max(0, Math.min(left.length - 1, at - 1));
+    return true;
   }
 
-  // a detached layer back at index
-  insertLayer(layer, index) {
-    const activeId = this.activeLayer?.id;
-    this.layers.splice(Math.max(0, Math.min(this.layers.length, index)), 0, layer);
-    if (activeId != null) this.setActive(activeId);
+  // layer (already in the list) goes where `at` is, instead of `parts` (at
+  // among them): hidden layers tied to that one are then tied to it
+  putInPlace(layer, parts, at) {
+    this._setOrder(this.layers.flatMap(l => (l === at ? [layer] : l === layer || parts.includes(l) ? [] : [l])));
+  }
+
+  // the same layers in another order (or fewer / more of them)
+  _setOrder(order) {
+    const active = this.activeLayer;
+    this.layers.splice(0, this.layers.length, ...order);
+    // the bottom one has nothing to be tied to
+    if (this.layers[0]) this.layers[0].clip = false;
+    if (active) this.setActive(active.id);
     invalidateDisplay();
+  }
+
+  // where a block of layers may go among the others (rest): not between a
+  // layer and those tied to it, unless it's tied itself
+  slotFor(rest, block, to) {
+    let at = Math.max(0, Math.min(rest.length, to));
+    if (!block[0]?.clip) while (at > 0 && at < rest.length && isClipped(rest, at)) at++;
+    return at;
+  }
+
+  // layers (bottom first) moved together to place `to` among the others
+  moveLayers(block, to) {
+    const rest = this.layers.filter(l => !block.includes(l));
+    const at = this.slotFor(rest, block, to);
+    const order = [...rest.slice(0, at), ...block, ...rest.slice(at)];
+    if (order.every((l, i) => l === this.layers[i])) return false;
+    this._setOrder(order);
+    return true;
+  }
+
+  // copies of layers, together right over the topmost of them
+  copyLayers(list) {
+    const src = this.layers.filter(l => list.includes(l));
+    const copies = src.map(l => {
+      const name = `${l.name} копия`;
+      let c;
+      if (l.kind === 'object') {
+        const p = l.piece;
+        let canvas = null;
+        if (p.dirty || !p.blob) {
+          canvas = document.createElement('canvas');
+          canvas.width = p.canvas.width;
+          canvas.height = p.canvas.height;
+          canvas.getContext('2d').drawImage(p.canvas, 0, 0);
+        }
+        c = new ObjectLayer(this.width, this.height, name, { piece: { canvas, blob: p.blob, w: p.w, h: p.h, dirty: Boolean(canvas) }, keys: l.keys });
+        c.ready().catch(() => {});
+      } else {
+        c = new Layer(this.width, this.height, name, { encoding: l.encoding });
+        c.onFrameReady = (layer, frame) => this.onFrameReady?.(layer, frame);
+        c.replaceFrames(l.frames.map(f => {
+          const g = f.copy(f.duration, c);
+          if (f.gap) g.gap = true;
+          return g;
+        }));
+        c.start = l.start;
+      }
+      Object.assign(c, { visible: l.visible, opacity: l.opacity, tint: l.tint, clip: l.clip, blend: l.blend });
+      c.syncToTime(this.playhead);
+      return c;
+    });
+    const top = this.layers.indexOf(src[src.length - 1]);
+    const at = this.slotFor(this.layers, copies, top + 1);
+    this._setOrder([...this.layers.slice(0, at), ...copies, ...this.layers.slice(at)]);
+    this.setActive(copies[copies.length - 1].id);
+    return copies;
   }
 
   setActive(id) {
     const idx = this.layers.findIndex(l => l.id === id);
     if (idx !== -1) this.activeIndex = idx;
-  }
-
-  // puts the layer at position toIndex (0 = bottom), the active one staying active
-  moveLayer(id, toIndex) {
-    const from = this.layers.findIndex(l => l.id === id);
-    if (from === -1) return;
-    const to = Math.max(0, Math.min(this.layers.length - 1, toIndex));
-    if (to === from) return;
-    const activeId = this.activeLayer?.id;
-    const [layer] = this.layers.splice(from, 1);
-    this.layers.splice(to, 0, layer);
-    if (activeId !== undefined) this.setActive(activeId);
-    invalidateDisplay();
-  }
-
-  moveUp(id) {
-    const idx = this.layers.findIndex(l => l.id === id);
-    if (idx === -1 || idx === this.layers.length - 1) return;
-    const activeId = this.activeLayer?.id;
-    [this.layers[idx], this.layers[idx + 1]] = [this.layers[idx + 1], this.layers[idx]];
-    this._syncDomOrder();
-    if (activeId !== undefined) this.setActive(activeId);
-  }
-
-  moveDown(id) {
-    const idx = this.layers.findIndex(l => l.id === id);
-    if (idx <= 0) return;
-    const activeId = this.activeLayer?.id;
-    [this.layers[idx], this.layers[idx - 1]] = [this.layers[idx - 1], this.layers[idx]];
-    this._syncDomOrder();
-    if (activeId !== undefined) this.setActive(activeId);
-  }
-
-  _syncDomOrder() {
-    invalidateDisplay();
   }
 
   // any tick from 0 on — past every layer's end too (an empty place,

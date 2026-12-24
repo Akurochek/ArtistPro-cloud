@@ -1,35 +1,110 @@
 import { readFrameImage, drawFrameImage } from './Frame.js';
 import { setIcon } from './Icons.js';
-import { isClipped, mergeKind } from './LayerStack.js';
+import { isClipped, tiedTo, planMerge } from './LayerStack.js';
 
 // a layer's color, one tap: blue, red, green, orange
 const TINT_PRESETS = ['#2563eb', '#e11d48', '#16a34a', '#f59e0b'];
 
 export class LayersPanel {
-  // onChange: anything changed (opacity drags call it continuously);
-  // onStructureChange: layers added / removed / reordered;
-  // onBeforeRemove(layer): about to delete that layer;
-  // onMerge(layer): merge that layer into the one under it
-  // onTintChange: a layer's color was chosen or taken off
-  constructor(layerManager, listEl, { onChange, onStructureChange, onBeforeRemove, onRemoved, onMerge, onAddShade, onTintChange, onPick, onRendered } = {}) {
+  // onChange: anything changed;
+  // onStructureChange: layers added / removed / reordered / renamed;
+  // onMerge(layers) / onCopy(layers) / onDelete(layers): do that with them;
+  // onAddShade(layer): a shading layer wanted over that layer;
+  // onTintChange: a layer's color was chosen or taken off;
+  // onPick: a layer picked (its row tapped);
+  // onRendered: the rows were drawn again;
+  // onSelect(layers | null): layers being picked out — or no longer
+  constructor(layerManager, listEl, on = {}) {
     this.layerManager = layerManager;
     this.listEl = listEl;
-    this.onChange = onChange ?? (() => {});
-    // a layer picked (its row tapped)
-    this.onPick = onPick ?? (() => {});
-    // the layer whose settings are open ("⋯" on its row): opacity, colour,
-    // merge, delete — one at a time, the rest of the rows stay one line
+    const none = () => {};
+    for (const k of ['onChange', 'onStructureChange', 'onMerge', 'onCopy', 'onDelete', 'onAddShade', 'onTintChange', 'onPick', 'onRendered', 'onSelect']) this[k] = on[k] ?? none;
+    // the layer whose settings are open ("⋯" on its row) — one at a time,
+    // the rest of the rows stay one line
     this.expanded = null;
-    this.onStructureChange = onStructureChange ?? (() => {});
-    this.onBeforeRemove = onBeforeRemove ?? (() => {});
-    // it was taken out (layer, the index it had) — kept for undo
-    this.onRemoved = onRemoved ?? (() => {});
-    this.onMerge = onMerge ?? (() => {});
-    // a shading layer wanted over that layer
-    this.onAddShade = onAddShade ?? (() => {});
-    this.onTintChange = onTintChange ?? (() => {});
-    // the rows were drawn again (the active layer may be another one)
-    this.onRendered = onRendered ?? (() => {});
+    // several layers picked out (a row held, then the others tapped): a Set
+    // of them; null: not picking
+    this.selected = null;
+  }
+
+  // ---- picking several ----
+
+  // the picked ones, bottom first
+  get picked() {
+    return this.selected ? this.layerManager.layers.filter(l => this.selected.has(l)) : [];
+  }
+
+  startSelect(layers = []) {
+    this.selected = new Set(layers);
+    if (this.expanded) {
+      this.expanded = null;
+      this.render();
+    } else this._showSelected();
+  }
+
+  endSelect() {
+    if (!this.selected) return;
+    this.selected = null;
+    this._showSelected();
+  }
+
+  toggleSelect(layer) {
+    if (!this.selected.delete(layer)) this.selected.add(layer);
+    this._showSelected();
+  }
+
+  selectAll() {
+    const { layers } = this.layerManager;
+    this.selected = new Set(this.picked.length === layers.length ? [] : layers);
+    this._showSelected();
+  }
+
+  _showSelected() {
+    const { layers } = this.layerManager;
+    this.listEl.classList.toggle('selecting', Boolean(this.selected));
+    for (const l of layers) {
+      const on = Boolean(this.selected?.has(l));
+      l._rowEl?.classList.toggle('picked', on);
+      l._rowEl?.setAttribute('aria-selected', String(on));
+    }
+    this.onSelect(this.selected ? this.picked : null);
+  }
+
+  // a row held still: it's picked, and picking goes on by taps
+  _wireHold(row, layer) {
+    const HOLD_MS = 420;
+    const SLOP = 9;
+    let timer = 0;
+    let from = null;
+    let held = false;
+    const stop = () => {
+      clearTimeout(timer);
+      timer = 0;
+      row.classList.remove('holding');
+    };
+    row.addEventListener('pointerdown', e => {
+      held = false;
+      if (this.selected || !e.isPrimary || e.target.closest('button, input, .layer-grip, .layer-details')) return;
+      from = { x: e.clientX, y: e.clientY };
+      row.classList.add('holding');
+      timer = setTimeout(() => {
+        stop();
+        held = true;
+        navigator.vibrate?.(12);
+        this.startSelect([layer]);
+      }, HOLD_MS);
+    });
+    row.addEventListener('pointermove', e => {
+      if (timer && Math.hypot(e.clientX - from.x, e.clientY - from.y) > SLOP) stop();
+    });
+    for (const type of ['pointerup', 'pointercancel', 'pointerleave']) row.addEventListener(type, stop);
+    row.addEventListener('contextmenu', e => e.preventDefault());
+    // the finger lifting after the hold isn't a tap
+    return () => {
+      const was = held;
+      held = false;
+      return was;
+    };
   }
 
   refreshThumbnail(layer) {
@@ -55,62 +130,74 @@ export class LayersPanel {
     }
     const token = {};
     thumb._thumbToken = token;
-    readFrameImage(layer.currentFrame, thumb.width).then(src => {
+    // the camera in its own proportions, in the middle of the square
+    const k = Math.min(thumb.width / layer.pixelWidth, thumb.height / layer.pixelHeight);
+    const w = Math.max(1, Math.round(layer.pixelWidth * k));
+    const h = Math.max(1, Math.round(layer.pixelHeight * k));
+    readFrameImage(layer.currentFrame, { width: w, height: h }).then(src => {
       if (thumb._thumbToken !== token) {
         src?.release();
         return;
       }
       tctx.clearRect(0, 0, thumb.width, thumb.height);
       if (src) {
-        drawFrameImage(tctx, src, thumb.width, thumb.height, layer.tint);
+        tctx.save();
+        tctx.translate(Math.round((thumb.width - w) / 2), Math.round((thumb.height - h) / 2));
+        drawFrameImage(tctx, src, w, h, this.layerManager.tintOf(layer));
+        tctx.restore();
         src.release();
       }
     }).catch(() => {});
   }
 
-  // dragging a row by its grip: the others make room as it passes them;
-  // on release the layer moves to where the gap is
+  // Dragging a row by its grip: the others make room as it passes them; on
+  // release it goes where the gap is. With it go the layers tied to it — or,
+  // when it's one of the picked ones, all of those.
   _wireDrag(grip, row, layer) {
     grip.addEventListener('pointerdown', e => {
       e.preventDefault();
       e.stopPropagation();
       grip.setPointerCapture(e.pointerId);
-      const layers = this.layerManager.layers;
-      const from = layers.indexOf(layer);
-      const rows = layers.map(l => l._rowEl);
-      const step = row.offsetHeight + 6; // row + the list's gap
-      const centers = rows.map(r => {
-        const b = r.getBoundingClientRect();
+      const lm = this.layerManager;
+      const layers = lm.layers.slice();
+      const i0 = layers.indexOf(layer);
+      const block = this.selected?.has(layer) ? this.picked : [layer, ...tiedTo(layers, i0)];
+      const rest = layers.filter(l => !block.includes(l));
+      this.listEl.classList.add('dragging-rows'); // (open settings fold up: rows of one height)
+      const centre = l => {
+        const b = l._rowEl.getBoundingClientRect();
         return b.top + b.height / 2;
-      });
+      };
+      const y0 = layers.map(centre); // the bottom layer's first
+      const step = layers.length > 1 ? (y0[0] - y0[layers.length - 1]) / (layers.length - 1) : row.offsetHeight;
+      const slotY = s => y0[0] - s * step;
+      const rank = block.indexOf(layer);
       const startY = e.clientY;
-      let to = from;
-      row.classList.add('dragging');
+      let to = null;
+      for (const l of block) l._rowEl.classList.add('dragging');
 
       const onMove = ev => {
-        const dy = ev.clientY - startY;
-        row.style.transform = `translateY(${dy}px)`;
-        // the layer goes above every other row whose middle it's above
-        // (the list shows the top layer first)
-        const y = centers[from] + dy;
-        to = 0;
-        for (let i = 0; i < rows.length; i++) if (i !== from && centers[i] > y) to++;
-        rows.forEach((r, i) => {
-          if (i === from) return;
-          let shift = 0;
-          if (from < to && i > from && i <= to) shift = step; // moving up: these slide down
-          if (to < from && i >= to && i < from) shift = -step; // moving down: these slide up
-          r.style.transform = shift ? `translateY(${shift}px)` : '';
+        const y = y0[i0] + ev.clientY - startY;
+        to = lm.slotFor(rest, block, Math.round((y0[0] - y) / step) - rank);
+        block.forEach((l, k) => {
+          l._rowEl.style.transform = `translateY(${y - (k - rank) * step - y0[layers.indexOf(l)]}px)`;
+        });
+        rest.forEach((l, k) => {
+          const shift = slotY(k < to ? k : k + block.length) - y0[layers.indexOf(l)];
+          l._rowEl.style.transform = Math.abs(shift) > 0.5 ? `translateY(${shift}px)` : '';
         });
       };
-      const onUp = () => {
+      const onUp = ev => {
         grip.removeEventListener('pointermove', onMove);
         grip.removeEventListener('pointerup', onUp);
         grip.removeEventListener('pointercancel', onUp);
-        rows.forEach(r => { r.style.transform = ''; });
-        row.classList.remove('dragging');
-        if (to !== from) {
-          this.layerManager.moveLayer(layer.id, to);
+        this.listEl.classList.remove('dragging-rows');
+        for (const l of layers) {
+          l._rowEl.style.transform = '';
+          l._rowEl.classList.remove('dragging');
+        }
+        if (to === null || ev.type === 'pointercancel') return;
+        if (lm.moveLayers(block, to)) {
           this.render();
           this.onStructureChange();
           this.onChange();
@@ -144,18 +231,6 @@ export class LayersPanel {
       const nameEl = document.createElement('div');
       nameEl.className = 'layer-name';
       nameEl.textContent = layer.name;
-
-      const opacitySlider = document.createElement('input');
-      opacitySlider.type = 'range';
-      opacitySlider.min = '0';
-      opacitySlider.max = '100';
-      opacitySlider.value = String(Math.round(layer.opacity * 100));
-      opacitySlider.addEventListener('input', e => {
-        layer.opacity = Number(e.target.value) / 100;
-        layer.applyVisualState();
-        this.onChange();
-      });
-      opacitySlider.addEventListener('pointerdown', e => e.stopPropagation());
 
       // the layer's color: everything on it shows in this one color on
       // screen (not in exports); ✕ — its own colors again
@@ -236,27 +311,28 @@ export class LayersPanel {
       delBtn.disabled = layers.length <= 1;
       delBtn.addEventListener('click', e => {
         e.stopPropagation();
-        if (layers.length <= 1) return;
-        this.onBeforeRemove(layer);
-        // taken out, not destroyed: undo brings it back (History)
-        const taken = this.layerManager.detachLayer(layer.id);
-        if (taken) this.onRemoved(taken.layer, taken.index);
-        this.render();
-        this.onStructureChange();
-        this.onChange();
+        this.onDelete([layer]);
       });
 
-      // into the layer below — not for the bottom one, nor with a hidden
-      // one involved (what would it look like?)
+      const copyBtn = document.createElement('button');
+      setIcon(copyBtn, 'copy');
+      copyBtn.insertAdjacentHTML('beforeend', '<span>Копия</span>');
+      copyBtn.title = 'Копия слоя';
+      copyBtn.addEventListener('click', e => {
+        e.stopPropagation();
+        this.onCopy([layer]);
+      });
+
+      // into the layer below — with those that belong to them (planMerge)
       const below = layers[layers.indexOf(layer) - 1];
       const mergeBtn = document.createElement('button');
       setIcon(mergeBtn, 'merge');
-      mergeBtn.insertAdjacentHTML('beforeend', '<span>Слить вниз</span>');
-      mergeBtn.title = 'Объединить со слоем ниже';
-      mergeBtn.disabled = !below || !mergeKind(layers, layer);
+      mergeBtn.insertAdjacentHTML('beforeend', '<span>Слить</span>');
+      mergeBtn.title = 'Слить со слоем ниже';
+      mergeBtn.disabled = !below || Boolean(planMerge(layers, new Set([below, layer])).error);
       mergeBtn.addEventListener('click', e => {
         e.stopPropagation();
-        if (!mergeBtn.disabled) this.onMerge(layer);
+        if (!mergeBtn.disabled) this.onMerge([below, layer]);
       });
 
       // its settings, opened under the row
@@ -268,13 +344,27 @@ export class LayersPanel {
       moreBtn.addEventListener('click', e => {
         e.stopPropagation();
         this.expanded = open ? null : layer;
+        // (the opacity at the bottom of the panel is then this layer's)
+        if (!open) this.layerManager.setActive(layer.id);
         this.render();
+        this.onStructureChange();
+        if (!open) layer._rowEl?.scrollIntoView({ block: 'nearest' });
       });
 
+      const check = document.createElement('span');
+      check.className = 'layer-check';
+      setIcon(check, 'check');
+      controls.appendChild(check);
       controls.appendChild(visBtn);
       controls.appendChild(moreBtn);
 
+      const afterHold = this._wireHold(row, layer);
       row.addEventListener('click', () => {
+        if (afterHold()) return;
+        if (this.selected) {
+          this.toggleSelect(layer);
+          return;
+        }
         this.layerManager.setActive(layer.id);
         this.render();
         this.onChange();
@@ -307,8 +397,24 @@ export class LayersPanel {
           l.appendChild(el);
           details.appendChild(l);
         };
-        line('Прозрачность', opacitySlider);
-        line('Цвет', tintRow);
+        const nameInput = document.createElement('input');
+        nameInput.type = 'text';
+        nameInput.className = 'layer-name-input';
+        nameInput.value = layer.name;
+        nameInput.maxLength = 60;
+        nameInput.enterKeyHint = 'done';
+        nameInput.addEventListener('keydown', e => {
+          e.stopPropagation(); // (no shortcuts while typing)
+          if (e.key === 'Enter') nameInput.blur();
+        });
+        nameInput.addEventListener('change', () => {
+          layer.name = nameInput.value.trim() || layer.name;
+          nameInput.value = layer.name;
+          nameEl.textContent = layer.name;
+          this.onStructureChange();
+          this.onChange();
+        });
+        line('Название', nameInput);
         // one of a few words, the one in use marked
         const choice = (options, value, set) => {
           const box = document.createElement('div');
@@ -345,8 +451,10 @@ export class LayersPanel {
           shadeRow.appendChild(shadeBtn);
           details.appendChild(shadeRow);
         }
+        line('Цвет на экране', tintRow);
         const actions = document.createElement('div');
         actions.className = 'layer-actions';
+        actions.appendChild(copyBtn);
         actions.appendChild(mergeBtn);
         actions.appendChild(delBtn);
         details.appendChild(actions);
@@ -354,6 +462,8 @@ export class LayersPanel {
       }
       this.listEl.appendChild(row);
     }
+    if (this.selected) this.selected = new Set(this.picked); // (some may be gone: undo)
+    this._showSelected();
     this.onRendered();
   }
 }

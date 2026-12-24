@@ -160,7 +160,9 @@
 
     <aside id="layersPanel">
       <div class="layers-panel-header">
-        <span>Слои</span>
+        <span id="layersTitle">Слои</span>
+        <button id="layersAllBtn" class="layers-word-btn">Все</button>
+        <button id="layersSelectBtn" class="layers-word-btn">Выбрать</button>
         <button data-icon="x" id="layersCloseBtn" class="icon-btn small" title="Закрыть"></button>
       </div>
       <div class="layers-body">
@@ -181,6 +183,13 @@
         <button id="layerOpacityDownBtn" class="size-step" title="Прозрачнее">−</button>
         <input type="range" id="layerOpacitySlider" class="fill-slider" min="0" max="100" value="100" title="Непрозрачность слоя">
         <button id="layerOpacityUpBtn" class="size-step" title="Плотнее">+</button>
+      </div>
+      <!-- several layers picked out: what to do with them -->
+      <div class="layers-pick">
+        <button data-icon="merge" id="pickMergeBtn"><span>Объединить</span></button>
+        <button data-icon="copy" id="pickCopyBtn"><span>Копия</span></button>
+        <button data-icon="eye-off" id="pickHideBtn"><span>Скрыть</span></button>
+        <button data-icon="trash-2" id="pickDeleteBtn"><span>Удалить</span></button>
       </div>
     </aside>
 

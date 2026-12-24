@@ -196,22 +196,6 @@ export class Layer {
     this.frames = frames;
   }
 
-  // the layer's frames and look swapped for others, the old ones kept (not
-  // let go) and returned — merging layers, and undoing that
-  swapState(state) {
-    const old = { frames: this.frames, encoding: this.encoding, opacity: this.opacity, start: this.start, tint: this.tint, clip: this.clip, blend: this.blend };
-    this.frames = state.frames;
-    this.encoding = state.encoding;
-    this.opacity = state.opacity;
-    this.start = state.start;
-    this.tint = state.tint;
-    this.clip = state.clip;
-    this.blend = state.blend;
-    this.currentFrameIndex = 0;
-    this._syncDisplay();
-    return old;
-  }
-
   replaceFrames(frames) {
     for (const f of this.frames) f.release();
     this.frames = frames;

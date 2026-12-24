@@ -27,18 +27,35 @@ export function placeAbove(layers, i) {
   return k;
 }
 
-// can upper be merged into the layer under it and look the same? null, or
-// how: 'over' — laid over; 'multiply' — both darken; 'onBase' — tied to it
-export function mergeKind(layers, upper) {
-  const i = layers.indexOf(upper);
-  const lower = layers[i - 1];
-  if (!lower || !upper.visible || !lower.visible || upper.kind === 'object' || lower.kind === 'object') return null;
-  if (isClipped(layers, i) && !isClipped(layers, i - 1)) return 'onBase';
-  if (isClipped(layers, i) !== isClipped(layers, i - 1)) return null;
-  // (layers tied to upper would spread over lower too)
-  if (!isClipped(layers, i) && isClipped(layers, i + 1)) return null;
-  if (upper.blend !== lower.blend) return null;
-  return upper.blend === 'multiply' ? 'multiply' : 'over';
+// the layers tied to layers[i] (all of them, hidden too)
+export function tiedTo(layers, i) {
+  return isClipped(layers, i) ? [] : layers.slice(i + 1, placeAbove(layers, i));
+}
+
+// Merging the picked layers (a Set) so that the picture stays the same:
+// { parts, clip, blend, opacity } — the layers that go into one, bottom
+// first, and how the merged one is laid — or { error }, in words.
+// Hidden ones are left out. A tied layer looks the way it does only
+// together with its base, so that goes in with it, and a base's tied ones
+// too — unless all picked are tied to one base: then they become one tied
+// layer.
+export function planMerge(layers, picked) {
+  const few = { error: 'Для объединения нужны хотя бы два видимых слоя' };
+  const base = l => baseOf(layers, layers.indexOf(l));
+  const seen = l => l.visible && (base(l)?.visible ?? true);
+  const list = layers.filter(l => picked.has(l) && seen(l));
+  if (list.length < 2) return few;
+  const b0 = base(list[0]);
+  if (b0 && list.every(l => base(l) === b0)) {
+    if (list.some(l => l.blend !== list[0].blend)) return { error: 'У этих слоёв разное наложение — выделите вместе с ними и слой, к которому они привязаны' };
+    return { parts: list, clip: true, blend: list[0].blend, opacity: 1 };
+  }
+  const bases = new Set(list.map(l => base(l) ?? l));
+  const parts = layers.filter(l => seen(l) && bases.has(base(l) ?? l));
+  if (parts.length < 2) return few;
+  // one group: how it's laid over the rest stays as it was
+  if (bases.size === 1) return { parts, clip: false, blend: parts[0].blend, opacity: parts[0].opacity };
+  return { parts, clip: false, blend: [...bases].every(l => l.blend === 'multiply') ? 'multiply' : 'normal', opacity: 1 };
 }
 
 const operation = layer => (layer.blend === 'multiply' ? 'multiply' : 'source-over');
