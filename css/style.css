@@ -53,6 +53,21 @@ html, body {
   font-size: 20px;
 }
 
+.home-version {
+  margin-left: 6px;
+  font-size: 13px;
+  font-weight: 400;
+  color: #999;
+}
+
+/* under the projects */
+.preset-btn.backup-all-btn {
+  flex: 0 0 auto;
+  margin: 0 16px 24px;
+  padding: 14px;
+  font-size: 14px;
+}
+
 .home-header-actions {
   display: flex;
   gap: 8px;

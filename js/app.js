@@ -35,7 +35,16 @@ function appVersion() {
     sw.postMessage('version', [ch.port2]);
   });
 }
-appVersion().then(version => dlog('version', { version }));
+appVersion().then(async version => {
+  dlog('version', { version });
+  // on the home screen too. No service worker yet (the very first start):
+  // the files just came from the network, so the version there is this one
+  if (version === '?') {
+    const sw = await fetch('sw.js', { cache: 'no-store' }).then(r => r.text()).catch(() => '');
+    version = sw.match(/CACHE_NAME = .*(v\d+)/)?.[1] ?? '';
+  }
+  document.getElementById('homeVersion').textContent = version;
+});
 
 let editor = null;
 function loadEditor() {

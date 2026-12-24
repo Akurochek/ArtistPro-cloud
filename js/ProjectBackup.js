@@ -63,6 +63,11 @@ export async function exportProjectBackup(layerManager, meta) {
     backgroundImageBlob: layerManager.backgroundMode === 'image' ? layerManager.backgroundImageBlob ?? null : null,
     layers,
   };
+  return packProject(project);
+}
+
+// a project's description with its Blobs in place -> the backup file
+async function packProject(project) {
   // each picture once (the same Blob is used by many frames)
   const index = new Map();
   const pictures = [];
@@ -82,6 +87,82 @@ export async function exportProjectBackup(layerManager, meta) {
   const len = new Uint8Array(4);
   new DataView(len.buffer).setUint32(0, json.length, true);
   return new Blob([MAGIC, len, json, ...pictures], { type: 'application/octet-stream' });
+}
+
+// Every project in one file: "ARTALL1\n", 4 bytes (little end first): the
+// length of the list, the list (JSON: projects: [{ name, size }]), then
+// each project's backup file (version 2, as above) one after another.
+const MAGIC_ALL = 'ARTALL1\n';
+
+// projects: the home screen's list; load(id) -> the saved record.
+// One that can't be read doesn't stop the rest: its name goes to `failed`
+export async function exportAllProjects(projects, load, onProgress = null) {
+  const files = [];
+  const list = [];
+  const failed = [];
+  for (const [i, { id, name }] of projects.entries()) {
+    onProgress?.(i, projects.length);
+    try {
+      const r = await load(id);
+      if (!r) throw new Error('проекта нет');
+      const file = await packProject({
+        docWidth: r.docWidth,
+        docHeight: r.docHeight,
+        name: r.name,
+        playhead: r.playhead,
+        startTime: r.startTime ?? null,
+        endTime: r.endTime ?? null,
+        backgroundMode: r.backgroundMode,
+        backgroundColor: r.backgroundColor,
+        backgroundImageBlob: r.backgroundImageBlob ?? null,
+        // (its picture on the home screen, there at once after restoring)
+        thumbnail: r.thumbnail ?? null,
+        updatedAt: r.updatedAt,
+        layers: r.layers,
+      });
+      files.push(file);
+      list.push({ name: r.name, size: file.size });
+    } catch {
+      failed.push(name || 'Без названия');
+    }
+  }
+  onProgress?.(projects.length, projects.length);
+  const json = new TextEncoder().encode(JSON.stringify({ projects: list }));
+  const len = new Uint8Array(4);
+  new DataView(len.buffer).setUint32(0, json.length, true);
+  return { blob: new Blob([MAGIC_ALL, len, json, ...files], { type: 'application/octet-stream' }), count: files.length, failed };
+}
+
+// any backup file -> each project in it handed to save(record) in turn
+// (one at a time: only one is in memory). An "all projects" file brings
+// them back under their own names, unless there's one called that already
+// (taken: names in use); a single project's always says it's imported
+export async function importBackupFile(file, { taken = [], save, onProgress = null }) {
+  if (await file.slice(0, MAGIC_ALL.length).text() !== MAGIC_ALL) {
+    await save(await importProjectBackup(file));
+    return 1;
+  }
+  const head = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+  const len = new DataView(head.buffer).getUint32(8, true);
+  let projects;
+  try {
+    ({ projects } = JSON.parse(await file.slice(12, 12 + len).text()));
+  } catch {
+    throw new Error('Файл повреждён');
+  }
+  if (projects.reduce((n, p) => n + p.size, 12 + len) > file.size) throw new Error('Файл обрезан — не все проекты на месте');
+  const names = new Set(taken);
+  let at = 12 + len;
+  for (const [i, p] of projects.entries()) {
+    onProgress?.(i, projects.length);
+    const record = await importV2(file.slice(at, at + p.size));
+    at += p.size;
+    const own = p.name || 'Без названия';
+    if (!names.has(own)) record.name = own;
+    await save(record);
+  }
+  onProgress?.(projects.length, projects.length);
+  return projects.length;
 }
 
 // a version 2 file -> a project record ready for putProject()
@@ -120,7 +201,7 @@ async function importV2(file) {
     docHeight: p.docHeight,
     activeLayerIndex: 0,
     layers: p.layers,
-    thumbnail: null, // made on its first save in the editor
+    thumbnail: p.thumbnail ?? null, // (none: made on its first save in the editor)
     playhead: p.playhead || 0,
     startTime: p.startTime ?? null,
     endTime: p.endTime ?? null,
@@ -128,7 +209,7 @@ async function importV2(file) {
     backgroundColor: p.backgroundColor || '#ffffff',
     backgroundImageBlob: p.backgroundImageBlob ?? null,
     name: `${p.name || 'Без названия'} (импорт)`,
-    updatedAt: Date.now(),
+    updatedAt: p.updatedAt ?? Date.now(),
   };
 }
 

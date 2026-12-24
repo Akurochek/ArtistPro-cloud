@@ -16,7 +16,7 @@
 <body>
   <div id="homeScreen" class="home-screen">
     <div class="home-header">
-      <h1>Мои проекты</h1>
+      <h1>Мои проекты <span id="homeVersion" class="home-version"></span></h1>
       <div class="home-header-actions">
         <button data-icon="import" id="importProjectBtn" data-native-tap class="icon-btn" title="Импортировать бэкап"></button>
         <button data-icon="plus" id="newProjectBtn" class="icon-btn" title="Новый проект"></button>
@@ -24,6 +24,7 @@
     </div>
     <input type="file" id="importProjectInput" style="display:none">
     <div id="projectsGrid" class="projects-grid"></div>
+    <button data-icon="package" id="backupAllBtn" class="preset-btn export-choice-btn backup-all-btn" style="display:none">Бэкап всех проектов</button>
     <div id="projectsEmpty" class="projects-empty" style="display:none">
       Пока нет проектов — нажмите "+", чтобы создать первый
     </div>
