@@ -2344,11 +2344,21 @@ export async function startEditor(choice) {
     }
     strokeRenderer.begin(docPointFromEvent(e), strokeSize);
     trackDrawRing(e);
-    strokeStats = { t0: performance.now(), moves: 0, sum: 0, max: 0 };
+    strokeStats = { t0: performance.now(), moves: 0, sum: 0, max: 0, pts: [] };
+    notePoint(e);
   }
 
   // the stroke being drawn: how long its finger moves took to handle
   let strokeStats = null;
+  // where the finger was, for the log (dev server only): screen x, y and ms
+  // since the touch — to look at the shape of a line that came out wrong
+  const MAX_NOTED = 400;
+  function notePoint(ev) {
+    const st = strokeStats;
+    if (!st || st.pts.length >= MAX_NOTED) return;
+    st.t1 ??= ev.timeStamp;
+    st.pts.push([+ev.clientX.toFixed(1), +ev.clientY.toFixed(1), Math.round(ev.timeStamp - st.t1)]);
+  }
 
   let strokeMadeFrame = false; // the stroke's touch created a frame (ensureFrameHere)
 
@@ -2393,6 +2403,7 @@ export async function startEditor(choice) {
     // where it went: the playhead, the frame drawn on (index, length) and
     // whether the touch made that frame (drawing on an empty stretch)
     const where = layer ? { ph: layerManager.playhead, frame: layer.currentFrameIndex + 1, of: layer.frameCount, len: layer.currentFrame?.duration, made: st?.made || false } : {};
+    if (st) dlog('stroke-pts', { size, scale: +view.scale.toFixed(3), soft: isSoft(), pts: st.pts });
     if (st) perf('stroke', tc, { dur: Math.round(tc - st.t0), moves: st.moves, moveAvg: +(st.sum / (st.moves || 1)).toFixed(1), moveMax: Math.round(st.max), tool, ...where });
   }
 
@@ -4668,7 +4679,10 @@ export async function startEditor(choice) {
       // stroke otherwise loses most of its shape between frames
       const tm = performance.now();
       const samples = e.getCoalescedEvents?.() ?? [];
-      for (const ev of samples.length ? samples : [e]) strokeRenderer.extend(docPointFromEvent(ev), size);
+      for (const ev of samples.length ? samples : [e]) {
+        strokeRenderer.extend(docPointFromEvent(ev), size);
+        notePoint(ev);
+      }
       trackDrawRing(e);
       const ms = performance.now() - tm;
       perfAdd('draw-move', ms);
